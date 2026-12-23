@@ -511,7 +511,7 @@ function Header({ row, active }: { row: Row; active: boolean }) {
         <div class="header-buttons">
           <button type="button" class="toggle" aria-pressed={t.mute} aria-label={`Couper ${t.name}`} title="Couper (mute)" onClick={() => set({ mute: !t.mute })}>M</button>
           <button type="button" class="toggle" aria-pressed={t.solo} aria-label={`Isoler ${t.name}`} title="Isoler (solo)" onClick={() => set({ solo: !t.solo })}>S</button>
-          <button type="button" class="toggle" aria-pressed={rack} aria-label={`Effets de ${t.name}`} title="Effets (E)" onClick={() => studio.patch({ track: t.id, bottom: rack ? null : 'effects' })}>Fx</button>
+          <button type="button" class="toggle" aria-pressed={rack} aria-label={`Effets de ${t.name}`} title="Effets (E)" onPointerDown={(e) => e.stopPropagation() /* Sinon la piste est choisie avant le clic, qui croit son rack déjà ouvert. */} onClick={() => studio.patch({ track: t.id, bottom: rack ? null : 'effects' })}>Fx</button>
           <IconButton icon="curve" label="Automation" active={!!row.lane} onClick={() => studio.patch({ lanes: { ...studio.state.lanes, [t.id]: row.lane ? undefined : 'volume' } })} />
         </div>
         <VolumeBar track={t} />

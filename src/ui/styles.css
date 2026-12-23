@@ -182,6 +182,8 @@ canvas { display: block; width: 100%; height: 100%; touch-action: pan-x pan-y; u
 .fader-row { flex: 1; min-height: 50px; display: flex; justify-content: center; gap: 12px; }
 input[type=range].fader { writing-mode: vertical-lr; direction: rtl; width: 24px; height: 100%; }
 .fader::-webkit-slider-runnable-track { width: 4px; height: 100% !important; }
+/* Firefox a ses propres règles : sans celle-ci, la piste du fader n'y fait que 4 px de haut. */
+.fader::-moz-range-track { width: 4px !important; height: 100% !important; }
 .fader::-webkit-slider-thumb { width: 22px !important; height: 10px !important; margin: 0 0 0 -9px !important; }
 .fader::-moz-range-thumb { width: 22px !important; height: 10px !important; }
 .strip .meter { width: 6px; height: 100%; background: var(--raised); }
@@ -302,6 +304,8 @@ progress { width: 100%; height: 6px; accent-color: #fff; }
 .bands input.fader { flex: 1; min-height: 0; height: 0; }
 .bands .fader::-webkit-slider-runnable-track { background: #857d71; }
 .bands .fader::-webkit-slider-thumb { background: #fbfaf7; }
+.bands .fader::-moz-range-track { background: #857d71; }
+.bands .fader::-moz-range-thumb { background: #fbfaf7; }
 .fx-out { flex: none; width: 84px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .fx-out .meter { width: 6px; height: 100%; background: var(--raised); }
 .fx-out .meter span { transform: scaleY(var(--level, 0)); transform-origin: bottom; }

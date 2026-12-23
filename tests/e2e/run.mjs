@@ -900,6 +900,14 @@ step('ajoute, règle, déplace, coupe et retire un effet dans le rack', async ()
   await a.mouse.move(700, 300); await a.screenshot({ path: join(out, '28-effets.png') });
 });
 
+step('passe d\'une piste à l\'autre par leurs boutons Fx, et ferme par le même bouton', async () => {
+  const shown = () => a.evaluate(() => [studio.state.bottom, studio.project.tracks.find((t) => t.id === studio.state.track).name]);
+  await a.click('[aria-label="Effets de Basse"]'); assert.deepEqual(await shown(), ['effects', 'Basse']);
+  await a.click('[aria-label="Effets de Mélodie"]'); assert.deepEqual(await shown(), ['effects', 'Mélodie']);
+  await a.click('[aria-label="Effets de Mélodie"]'); assert.deepEqual(await shown(), [null, 'Mélodie']);
+  await a.click('[aria-label="Effets de Mélodie"]'); assert.deepEqual(await shown(), ['effects', 'Mélodie']);
+});
+
 step('règle le volume depuis l\'en-tête d\'une piste, et illustre chaque effet', async () => {
   const bar = a.locator('[aria-label="Volume de Basse"]'), db = () => a.evaluate(() => studio.project.tracks.find((t) => t.name === 'Basse').volumeDb);
   const box = await bar.boundingBox(), before = await db();
