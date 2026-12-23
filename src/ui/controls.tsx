@@ -34,13 +34,14 @@ export function formatParam(v: number, s: ParamSpec): string {
   if (s.options) return s.options[Math.round(v)] ?? '';
   switch (s.unit) {
     case '%': return `${Math.round(v * 100)} %`;
-    case 'Hz': return v >= 1000 ? `${decimal(v / 1000, 1)} kHz` : `${Math.round(v)} Hz`;
+    case 'Hz': return v >= 1000 ? `${decimal(v / 1000, 1)} kHz` : `${s.min < 10 && v < 20 ? decimal(v, 2) : Math.round(v)} Hz`;
+    case 'dt': return `${v > 0 ? '+' : ''}${Math.round(v)}`;
     case 's': return v < 1 ? `${Math.round(v * 1000)} ms` : `${decimal(v, 2)} s`;
     case 'dB': return v <= -60 && s.min === -60 ? 'coupé' : `${decimal(v, 1)} dB`;
     case 'ct': return `${Math.round(v)} ct`;
     case ':1': return `${decimal(v, 1)}:1`;
     case 'Q': return `Q ${decimal(v, 1)}`;
-    default: return decimal(v, 2);
+    default: return decimal(v, s.step === 1 ? 0 : 2);
   }
 }
 export const formatPan = (v: number): string => (Math.abs(v) < 0.005 ? 'centre' : `${Math.round(Math.abs(v) * 100)} ${v < 0 ? 'G' : 'D'}`);

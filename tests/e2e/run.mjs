@@ -137,6 +137,7 @@ step('déplace un clip à la souris, en une seule étape d\'annulation', async (
 step('exporte un WAV juste : durée, plafond, reproductible', async () => {
   const save = async () => {
     await viaMenu(a, 'Exporter…');
+    await a.selectOption('dialog select', 'pcm24');
     await a.locator('dialog .check input').nth(1).uncheck();
     const [d] = await Promise.all([a.waitForEvent('download'), a.click('dialog button.primary')]);
     const chunks = [];
@@ -185,6 +186,35 @@ step('exporte un Ogg Opus relisible, à la bonne longueur', async () => {
   }, Buffer.concat(chunks).toString('base64'));
   assert.ok(Math.abs(info.d - info.loop) < 0.02, JSON.stringify(info));
   assert.ok(info.peak > 0.1);
+});
+
+step('exporte en MP3 et en M4A relisibles, au bon moment et légers', async () => {
+  const b = await open();
+  await b.evaluate(() => studio.newProject());
+  await importTone(b, 4, 'note.wav');
+  // Une seconde de silence, puis la note : le début mesure le décalage ajouté par l'encodeur.
+  await b.evaluate(() => studio.edit((p) => ({ ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, start: 1920 })) })) })));
+  for (const [format, ext, late] of [['mp3', 'mp3', 0.035], ['m4a', 'm4a', 0.004]]) {
+    await viaMenu(b, 'Exporter…');
+    await b.selectOption('dialog select', format);
+    assert.match(await b.locator('dialog form .meta').textContent(), /plus léger/);
+    if (format === 'mp3') await b.screenshot({ path: join(out, '32-export.png') });
+    const [d] = await Promise.all([b.waitForEvent('download'), b.click('dialog button.primary')]);
+    assert.ok(d.suggestedFilename().endsWith(`.${ext}`));
+    const chunks = [];
+    for await (const c of await d.createReadStream()) chunks.push(c);
+    const file = Buffer.concat(chunks);
+    const r = await b.evaluate(async (b64) => {
+      const x = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+      const y = x.getChannelData(0);
+      return { d: x.duration, start: y.findIndex((v) => Math.abs(v) > 0.2) / 48000, peak: y.reduce((m, v) => Math.max(m, Math.abs(v)), 0) };
+    }, file.toString('base64'));
+    assert.ok(Math.abs(r.start - 1) < late, `${format} ${JSON.stringify(r)}`);
+    assert.ok(Math.abs(r.d - 8) < 0.1 && r.peak > 0.7 && r.peak < 1.05, `${format} ${JSON.stringify(r)}`);
+    assert.ok(file.length < 300_000, `${format} ${file.length}`);
+    await b.waitForFunction(() => !studio.state.busy);
+  }
+  await b.context().close();
 });
 
 step('applique l\'automation de volume et les fondus au rendu', async () => {
@@ -371,6 +401,22 @@ step('met une image : carrée, légère, gardée après rechargement et dans l\'
   await a.mouse.move(5, 5); await a.screenshot({ path: join(out, '24-projets.png') });
 });
 
+step('exporte un projet depuis sa carte, sans quitter la liste, et le réimporte', async () => {
+  await a.click('[aria-label="Autres actions pour Second"]');
+  await a.click('.menu button:has-text("Exporter…")');
+  await a.waitForSelector('dialog h2:has-text("Second")');
+  const [d] = await Promise.all([a.waitForEvent('download'), a.click('dialog button:has-text("Exporter le projet")')]);
+  assert.equal(await a.locator('.home').count(), 1);
+  const path = join(out, 'second.zip');
+  await d.saveAs(path);
+  await a.waitForFunction(() => !studio.state.busy);
+  const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.click('button:text-is("Importer")')]);
+  await chooser.setFiles(path);
+  await a.waitForSelector('.arrange');
+  assert.equal(await a.evaluate(() => studio.project.name), 'Second');
+  await a.click('.brand'); await a.waitForSelector('.card');
+});
+
 step('refuse un fichier qui n\'est pas une image, sans perdre l\'ancienne', async () => {
   const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.click('[aria-label="Changer l\'image de Second"]')]);
   await chooser.setFiles({ name: 'faux.png', mimeType: 'image/png', buffer: Buffer.from('<svg onload=alert(1)>') });
@@ -424,7 +470,7 @@ let box;
 step('dépose des sons : pistes neuves, puis piste existante, en une étape d\'annulation', async () => {
   a = await open();
   box = await a.locator('.arrange canvas').boundingBox();
-  const beat = 28, below = box.y + 44 + 68 * 5 + 30;
+  const beat = 28, below = box.y + 44 + 78 * 5 + 30;
   assert.ok(await dragFiles([wav('un.wav', 1, 300)], box.x + beat * 4 + 3, below, ['dragover']));
   await a.waitForSelector('.drop-label:has-text("Nouvelle piste, mesure 2.1")');
   await a.screenshot({ path: join(out, '4-depot.png') });
@@ -437,7 +483,7 @@ step('dépose des sons : pistes neuves, puis piste existante, en une étape d\'a
   await a.keyboard.press('Control+Shift+Z'); assert.equal((await audio()).length, 2);
   // Sur la première piste audio (sixième rang) : les fichiers se suivent, un refus n'arrête pas les autres.
   await a.evaluate(() => { document.querySelector('.arrange').scrollTop = 0; });
-  await dragFiles([wav('trois.wav', 1, 700), { name: 'notes.txt', data: btoa('x') }, wav('quatre.wav', 1, 900)], box.x + beat * 12, box.y + 44 + 68 * 5 + 30);
+  await dragFiles([wav('trois.wav', 1, 700), { name: 'notes.txt', data: btoa('x') }, wav('quatre.wav', 1, 900)], box.x + beat * 12, box.y + 44 + 78 * 5 + 30);
   await a.waitForFunction(() => studio.state.notice?.text.includes('notes.txt')); await idle();
   t = await audio();
   assert.equal(t.length, 2);
@@ -474,7 +520,7 @@ step('ouvre un menu propre à l\'élément au clic droit', async () => {
   // Le clic qui ferme ne déplace pas la tête de lecture ; Échap ferme aussi.
   await right(box.x + 200, box.y + 30);
   assert.match(await menu.innerText(), /Règle/);
-  await a.mouse.click(box.x + 400, box.y + 44 + 68 * 3 + 30);
+  await a.mouse.click(box.x + 400, box.y + 44 + 78 * 3 + 30);
   await menu.waitFor({ state: 'detached' }); assert.equal(await a.evaluate(() => studio.engine.position()), 0);
   await a.click('.header .name >> nth=1', { button: 'right' });
   assert.match(await menu.innerText(), /Basse[\s\S]*Rendre muette/);
@@ -558,7 +604,7 @@ step('range les panneaux dans un seul menu, à la souris et au clavier', async (
   assert.equal(await a.locator('.menu').count(), 0);
   await a.click('.menu-button');
   for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight']) { await a.keyboard.press(k); await a.waitForTimeout(40); }
-  assert.match(await a.evaluate(() => document.activeElement.textContent), /Piste et effets/);
+  assert.match(await a.evaluate(() => document.activeElement.textContent), /Réglages de la piste/);
   await a.keyboard.press('ArrowLeft');
   assert.match(await a.evaluate(() => document.activeElement.textContent), /Affichage/);
   await a.keyboard.press('Escape');
@@ -684,7 +730,7 @@ const slide = async (from, to, { hold = 0, steps = 8 } = {}) => {
 };
 const scroll = () => a.evaluate(() => { const e = document.querySelector('.arrange'); return [e.scrollLeft, e.scrollTop]; });
 const clips = (name) => a.evaluate((n) => studio.project.tracks.find((t) => t.name === n).clips.map((c) => [c.start, c.duration]).sort((x, y) => x[0] - y[0]), name);
-const row = (i) => area.y + 44 + 68 * i + 34;
+const row = (i) => area.y + 44 + 78 * i + 34;
 
 step('place les vues en haut, les pistes au milieu et le transport en bas', async () => {
   a = await open({ width: 390, height: 844, touch: true });
@@ -793,6 +839,128 @@ step('ajoute une piste, joue l\'instrument, et tient debout comme couché', asyn
   await a.evaluate(() => studio.togglePlayPanel()); await wait(250);
   await a.screenshot({ path: join(out, '22-telephone-couche-guitare.png') });
   assert.ok(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth && !!document.querySelector('.phone')));
+});
+
+});
+
+group('effets', (step, open) => {
+let a;
+const chain = () => a.evaluate(() => [...studio.project.tracks.find((t) => t.id === studio.state.track).effects].sort((x, y) => x.order - y.order).map((e) => e.type));
+
+step('calcule chacun des effets : un son fini, audible et différent', async () => {
+  a = await open();
+  const bad = await a.evaluate(async () => {
+    const t = studio.project.tracks.find((x) => x.name === 'Clavier'), bad = [];
+    const render = async (effects) => {
+      const p = { ...studio.project, tracks: [{ ...t, output: 'master', volumeDb: 0, automation: [], effects }], master: { ...studio.project.master, effects: [], limiter: { enabled: false, ceilingDb: 0 } } };
+      return (await renderMix(p, () => undefined, { toTick: 960 * 4, tailSec: 0.2 })).channels;
+    };
+    const rms = (x) => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+    const dry = await render([]);
+    // Neutres au départ, ou sans effet sur ce son : un réglage qui s'entend.
+    const set = { eq: { highGain: 9 }, eq3: { low: 9 }, graphicEq: { bandC: 9 }, utility: { gain: -6 }, exciter: { freq: 1500, drive: 30, amount: 1 }, gate: { threshold: -12 }, deesser: { frequency: 2000, threshold: -60, range: 24 } };
+    for (const type of Object.keys(EFFECT_SPECS)) {
+      const wet = await render([createEffect(type, 1, set[type])]);
+      const level = rms(wet[0]) / rms(dry[0]), gap = rms(wet[0].map((v, i) => v - dry[0][i])) / rms(dry[0]);
+      if (!wet.every((c) => c.every(Number.isFinite)) || !(level > 0.1 && level < 8) || !(gap > 0.01)) bad.push(`${type} niveau ${level.toFixed(3)} écart ${gap.toFixed(3)}`);
+    }
+    // Au repos, les trois bandes du multibande se recollent.
+    const flat = await render([createEffect('multiband', 1, { low: 0, mid: 0, high: 0 })]);
+    const r = rms(flat[0]) / rms(dry[0]);
+    if (Math.abs(20 * Math.log10(r)) > 1) bad.push(`multibande au repos ${r}`);
+    return [Object.keys(EFFECT_SPECS).length, bad];
+  });
+  assert.equal(bad.flat().join(' | '), '37');
+});
+
+step('ajoute, règle, déplace, coupe et retire un effet dans le rack', async () => {
+  await a.click('.header:has-text("Mélodie") [aria-label="Effets de Mélodie"]');
+  await a.waitForSelector('.effects');
+  assert.deepEqual(await chain(), ['delay']);
+  for (const [name, type] of [['EQ graphique', 'graphicEq'], ['Ampli guitare', 'amp']]) {
+    await a.click('.fx-add'); await a.click(`.fx-grid button:has(b:text-is("${name}"))`);
+    await a.waitForSelector(`.fx-${type}`);
+  }
+  const dial = a.locator('.fx-amp [aria-label="Gain"]'), gain = () => a.evaluate(() => studio.project.tracks.find((t) => t.name === 'Mélodie').effects.find((e) => e.type === 'amp').params.drive);
+  await dial.scrollIntoViewIfNeeded(); await a.waitForTimeout(400);
+  const box = await dial.boundingBox();
+  await a.mouse.move(box.x + 25, box.y + 25); await a.mouse.down(); await a.mouse.move(box.x + 25, box.y - 9, { steps: 5 }); await a.mouse.up();
+  assert.ok(Math.abs(await gain() - 29.6) < 0.2, String(await gain()));
+  await dial.press('ArrowDown'); assert.ok(await gain() < 29);
+  await dial.dblclick(); assert.equal(await gain(), 20);
+  await a.locator('.bands input').nth(5).fill('8');
+  await a.click('[aria-label="Avancer Ampli guitare"]');
+  assert.deepEqual(await chain(), ['delay', 'amp', 'graphicEq']);
+  await a.click('.fx-actions button:has-text("Tout couper")');
+  assert.equal(await a.locator('.fx-card.off').count(), 3);
+  await a.click('.fx-actions button:has-text("Tout activer")');
+  assert.equal(await a.locator('.fx-card.off').count(), 0);
+  await a.click('[aria-label="Retirer Délai"]');
+  assert.deepEqual(await chain(), ['amp', 'graphicEq']);
+  await a.mouse.move(700, 300); await a.screenshot({ path: join(out, '28-effets.png') });
+});
+
+step('règle le volume depuis l\'en-tête d\'une piste, et illustre chaque effet', async () => {
+  const bar = a.locator('[aria-label="Volume de Basse"]'), db = () => a.evaluate(() => studio.project.tracks.find((t) => t.name === 'Basse').volumeDb);
+  const box = await bar.boundingBox(), before = await db();
+  await a.mouse.click(box.x + box.width * 0.3, box.y + box.height / 2);
+  const low = await db();
+  assert.ok(low < before && low > -60, String(low));
+  assert.equal(await a.locator('.header:has-text("Basse") .volume output').textContent(), `${low.toFixed(1).replace('.', ',')} dB`);
+  await a.keyboard.press('Control+z'); assert.equal(await db(), before);
+  await bar.dblclick(); assert.equal(await db(), 0);
+  await a.keyboard.press('Control+z');
+  await a.click('.fx-add');
+  assert.equal(await a.locator('.fx-grid button > svg.art').count(), 37);
+  await a.keyboard.press('Escape');
+  await a.click('.header:has-text("Mélodie") .name');
+});
+
+step('enregistre, exporte, efface et réimporte un preset, gardé après rechargement', async () => {
+  await a.click('.fx-actions button:has-text("Enregistrer")');
+  await a.fill('.preset-save input', 'Mon ampli'); await a.click('.preset-save button');
+  await a.waitForSelector('dialog li:has-text("Mon ampli")');
+  const [d] = await Promise.all([a.waitForEvent('download'), a.click('dialog li button:has-text("Exporter")')]);
+  const path = join(out, 'mon-ampli.json');
+  await d.saveAs(path);
+  await a.click('dialog li button:has-text("Effacer")'); await a.click('dialog li button:has-text("Effacer définitivement")');
+  await a.waitForSelector('dialog li', { state: 'detached' });
+  const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.click('dialog button:text-is("Importer")')]);
+  await chooser.setFiles(path);
+  await a.waitForSelector('dialog li:has-text("Mon ampli")');
+  await a.keyboard.press('Escape');
+  await a.waitForFunction(() => studio.state.saved === 'saved' && !studio.state.busy);
+  await a.reload(); await a.click('.card-cover');
+  await a.click('.header:has-text("Basse") [aria-label="Effets de Basse"]');
+  await a.click('.preset-name'); await a.click('.menu button:has-text("Mes presets")'); await a.click('.menu.sub button:has-text("Mon ampli")');
+  assert.deepEqual(await chain(), ['amp', 'graphicEq']);
+  assert.equal(await a.locator('.preset-name').textContent(), 'Mon ampli');
+  await a.click('[aria-label="Preset suivant"]');
+  assert.notEqual(await a.locator('.preset-name').textContent(), 'Mon ampli');
+  await a.click('.fx-add'); await a.waitForTimeout(150); await a.screenshot({ path: join(out, '29-catalogue.png') });
+  await a.keyboard.press('Escape');
+});
+
+step('joue pendant qu\'on ajoute tous les effets, sans erreur', async () => {
+  await a.evaluate(() => studio.play());
+  await a.evaluate(async () => {
+    const types = Object.keys(EFFECT_SPECS), id = studio.state.track;
+    for (let i = 0; i < types.length; i += 8) {
+      studio.edit((p) => ({ ...p, tracks: p.tracks.map((t) => (t.id !== id ? t : { ...t, automation: [], effects: types.slice(i, i + 8).map((type, n) => createEffect(type, n + 1)) })) }));
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  });
+  const level = await a.evaluate(() => studio.engine.level('master'));
+  assert.ok(Number.isFinite(level) && level <= 1);
+  await a.evaluate(() => studio.stopAll());
+});
+
+step('ouvre le rack sur un téléphone', async () => {
+  const b = await open({ width: 390, height: 844, touch: true });
+  await b.tap('.header .fx >> nth=1'); await b.waitForSelector('.fx-card'); await b.waitForTimeout(200);
+  await b.screenshot({ path: join(out, '30-telephone-effets.png') });
+  assert.ok(await b.evaluate(() => { const r = document.querySelector('.rack'); return r.scrollWidth <= r.clientWidth && document.documentElement.scrollWidth <= innerWidth; }));
+  await b.context().close();
 });
 
 });
@@ -907,6 +1075,16 @@ step('synchronise les modifications dans tous les sens, curseurs et noms compris
   assert.equal(await volume(c, names[0]), -17);
   const gap = await a.evaluate(() => { const m = document.querySelector('.members'); return m.querySelectorAll('.dot').length; });
   assert.equal(gap, 3);
+});
+
+step('montre qui a participé, avec ses pistes', async () => {
+  for (const p of [a, b, c]) await p.waitForFunction(() => studio.project.people?.length === 3, null, { timeout: 8000 });
+  const lines = await a.locator('.participants li').allTextContents();
+  assert.equal(lines.length, 3);
+  assert.ok(lines.some((l) => l.includes('Bo') && l.includes(names[1])), lines.join(' | '));
+  assert.ok(lines.some((l) => l.includes('Cam') && l.includes(names[2])), lines.join(' | '));
+  assert.ok(lines.some((l) => l.includes('Alix (vous)')), lines.join(' | '));
+  await a.screenshot({ path: join(out, '33-participants.png') });
 });
 
 step('partage l\'image et les paroles dans le salon', async () => {

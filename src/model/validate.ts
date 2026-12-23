@@ -4,7 +4,7 @@ import {
   ANNOTATION_SCHEMA_ID, POINTER_SCHEMA_ID, PPQ, SCHEMA_ID, SCHEMA_VERSION,
   type Annotation, type AnnotationReply, type AssetMeta, type AssetPointer, type AutomationLane, type AutomationPoint,
   type Clip, type ConflictMarker, type Effect, type EffectType, type Instrument, type InstrumentType, type Note,
-  type Project, type Track, type TrackKind,
+  type Person, type Project, type Track, type TrackKind,
 } from './schema';
 import { roundSec } from './time';
 
@@ -36,6 +36,7 @@ export const LIMITS = {
   /** Longueur du texte `data:` : environ 110 Ko d'image. */
   cover: 150_000,
   lyrics: 20_000,
+  people: 100,
 } as const;
 
 type Obj = Record<string, unknown>;
@@ -238,6 +239,18 @@ function parseAsset(v: unknown, path: string): AssetMeta {
   };
 }
 
+/** Fiches abîmées ou en trop : écartées, elles n'empêchent pas d'ouvrir la musique. */
+function parsePeople(v: unknown): Person[] {
+  if (!Array.isArray(v)) return [];
+  const isId = (x: unknown): x is string => typeof x === 'string' && ID_PATTERN.test(x);
+  const out = new Map<string, Person>();
+  for (const x of v.slice(0, LIMITS.people) as (Obj | null)[]) {
+    if (!x || !isId(x.id)) continue;
+    out.set(x.id, { id: x.id, name: cleanText(x.name, 40) || 'Anonyme', tracks: Array.isArray(x.tracks) ? [...new Set(x.tracks.filter(isId))].sort().slice(0, LIMITS.tracks) : [] });
+  }
+  return [...out.values()];
+}
+
 export function parseProject(v: unknown): Project {
   const o = obj(v, 'project');
   if (o.schema !== SCHEMA_ID) throw new ValidationError('project.schema', 'ce fichier n\'est pas un projet FreeBand');
@@ -256,6 +269,7 @@ export function parseProject(v: unknown): Project {
   }
   // Sans rogner les bords : dans un salon, l'espace que l'on vient de taper disparaîtrait.
   const lyrics = cleanText(o.lyrics, LIMITS.lyrics, true, false);
+  const people = parsePeople(o.people);
   const start = int(loop.start, 'project.loop.start', 0, LIMITS.ticks, 0);
   const end = int(loop.end, 'project.loop.end', 0, LIMITS.ticks, PPQ * 16);
   const project: Project = {
@@ -266,6 +280,7 @@ export function parseProject(v: unknown): Project {
     // Une image refusée disparaît : elle n'empêche pas d'ouvrir la musique.
     ...(isCover(o.cover) ? { cover: o.cover } : {}),
     ...(lyrics ? { lyrics } : {}),
+    ...(people.length ? { people } : {}),
     tempo: {
       bpm: num(tempo.bpm, 'project.tempo.bpm', 20, 400),
       numerator: int(tempo.numerator, 'project.tempo.numerator', 1, 32, 4),

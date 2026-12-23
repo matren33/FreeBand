@@ -1,10 +1,13 @@
 import { AudioEngine } from '../audio/engine';
 import { openMidi } from '../audio/midi';
+import { EXPORT_FORMATS, type ExportFormat } from '../audio/formats';
+import { canEncodeM4a, encodeM4a } from '../audio/m4a';
+import { encodeMp3 } from '../audio/mp3';
 import { canEncodeOgg, encodeOgg } from '../audio/ogg';
 import { computePeaks, type Peaks } from '../audio/peaks';
 import { micErrorMessage, Recorder } from '../audio/recorder';
 import { renderMix, stemProject } from '../audio/render';
-import { encodeWav, type WavFormat } from '../audio/wav';
+import { encodeWav } from '../audio/wav';
 import { AuthSession, redirectUri } from '../gitlab/auth';
 import { GitLabApi, normalizeHost } from '../gitlab/api';
 import type { MergeRequest, RemoteProject, RemoteUser } from '../gitlab/provider';
@@ -17,9 +20,11 @@ import { workspaceHash } from '../model/hash';
 import { mergeWorkspaces, pruneAssets, type Conflict } from '../model/merge';
 import type { Annotation, AudioClip, Id, Instrument, MidiClip, Note, Project, Sha256, Ticks, TrackKind, Workspace } from '../model/schema';
 import { roundSec, secondsToTicks, snapTicks, ticksPerBar } from '../model/time';
-import { AUDIO_TYPES, cleanText, LIMITS, parseAnnotations, parseProject } from '../model/validate';
+import { addPresets, parsePresets, presetsToJson, type Preset } from '../model/presets';
+import { AUDIO_TYPES, cleanText, LIMITS, parseAnnotations, parseJson, parseProject } from '../model/validate';
 import { compareWorkspaces, resolveWorkspaces, type Choice, type Row } from '../model/compare';
 import { revert, share } from '../model/live';
+import { credit, enroll } from '../model/people';
 import { sameValue } from '../model/canonical';
 import { IDLE, LiveRoom, songBytes, type Doing, type Member, type Phase, type Place, type Presence } from '../p2p/live';
 import { DEFAULT_RELAYS, parseRelays, RelayMailbox } from '../p2p/mqtt';
@@ -40,6 +45,8 @@ export type AssetState = 'loading' | 'ready' | 'missing' | 'error';
 export interface Peer { id: string; name: string; safety: string; sameProject: boolean; ready: boolean }
 export interface Settings {
   author: string;
+  /** Identifiant de cette personne dans la liste des participants, tiré au hasard à la première visite. */
+  person: string;
   /** Correction manuelle, en millisecondes, ajoutée à la latence annoncée. */
   latencyMs: number;
   countIn: number;
@@ -71,7 +78,9 @@ export interface State {
   track: Id | null;
   clips: ReadonlySet<Id>;
   openClip: Id | null;
-  bottom: 'mixer' | 'piano' | 'play' | null;
+  bottom: 'mixer' | 'piano' | 'play' | 'effects' | null;
+  /** Presets d'effets de la personne, communs à tous ses projets. */
+  presets: Preset[];
   side: SidePanel;
   lanes: Record<Id, string | undefined>;
   snap: number;
@@ -107,7 +116,7 @@ export interface State {
 
 const DEFAULTS: Settings = {
   relays: DEFAULT_RELAYS.join('\n'), roomPeople: 6, roomMb: 200,
-  author: '', latencyMs: 0, countIn: 1, inlineLimitMb: 2, iceJson: JSON.stringify(DEFAULT_ICE, null, 2),
+  author: '', person: '', latencyMs: 0, countIn: 1, inlineLimitMb: 2, iceJson: JSON.stringify(DEFAULT_ICE, null, 2),
   gitlabHost: 'https://gitlab.com', clientId: (import.meta.env.VITE_GITLAB_CLIENT_ID as string | undefined) ?? '',
 };
 const HISTORY = 200;
@@ -166,7 +175,7 @@ export class Studio {
   constructor() {
     this.store = new Store<State>({
       ready: false, home: true, welcome: false, opening: false, ws: { project: createProject(), annotations: {} }, preview: null, drafts: [], canUndo: false, canRedo: false,
-      track: null, clips: new Set(), openClip: null, bottom: null, side: 'track', lanes: {}, snap: 16, pxPerBeat: 28,
+      track: null, clips: new Set(), openClip: null, bottom: null, presets: [], side: 'track', lanes: {}, snap: 16, pxPerBeat: 28,
       playing: false, recording: false, metronome: false, cursor: 0, inputLevel: 0, saved: 'saved', assets: {}, midi: null,
       notice: null, busy: null, progress: null, conflicts: [], settings: DEFAULTS, user: null, vault: false, link: null, shared: null,
       peers: [], room: null, rejoin: null, compare: null, transfer: null,
@@ -184,6 +193,8 @@ export class Studio {
     this.assetStore = (await openAssetStore()).store;
     const settings = { ...DEFAULTS, ...(await db.get<Partial<Settings>>('settings', 'user')) };
     this.set({ settings, welcome: !settings.author.trim(), vault: await this.auth.hasVault() });
+    if (!settings.person) this.setSettings({ person: newId('per') });
+    this.set({ presets: await this.readPresets().catch(() => []) });
     const last = await db.get<string>('settings', 'last-project');
     let ws: Workspace | null = null;
     if (last) try { ws = await projects.load(last); } catch (e) { this.notify('error', `Projet local illisible : ${message(e)}`); }
@@ -292,8 +303,10 @@ export class Studio {
     this.lastEdit = { key, at: now };
     this.did(/^(vol|pan)-/.test(key) ? 'mix' : this.held ? this.doing.what : 'edit', this.held ? this.doing.on : key === 'lyrics' ? null : this.state.track);
     this.future = [];
-    this.commit(ws);
+    // Hors de l'historique : annuler un changement ne retire personne de la liste.
+    this.commit(credit(before, ws, this.self()));
   }
+  private self(): { id: Id; name: string } { return { id: this.state.settings.person, name: cleanText(this.author(), 40) }; }
   /** État venu d'une fusion. L'historique est vidé : annuler une fusion déjà partagée effacerait le travail des autres au prochain envoi. */
   private replaceWorkspace(ws: Workspace): void {
     this.past = []; this.future = [];
@@ -471,6 +484,13 @@ export class Studio {
   }
 
   /** Fichiers lâchés sur la page : une archive ouvre son projet, le reste est du son. */
+  /** « Importer », hors du studio : un projet s'ouvre, des sons forment un nouveau projet. */
+  async importAsProject(files: File[]): Promise<void> {
+    if (!files.length) return;
+    if (!files.some((f) => /\.zip$/i.test(f.name))) { await this.save(); this.open({ project: createProject(files[0]!.name.replace(/\.[^.]+$/, '').slice(0, 120) || undefined), annotations: {} }, null); }
+    this.importDropped(files, null, 0);
+  }
+
   importDropped(files: File[], trackId: Id | null, at: Ticks): void {
     const zip = files.find((f) => /\.zip$/i.test(f.name));
     if (zip) void this.importArchive(zip);
@@ -669,20 +689,26 @@ export class Studio {
         if (this.state.ws === ws) this.set({ saved: 'saved' });
       } catch (e) {
         this.set({ saved: 'error' });
-        this.notify('error', `Sauvegarde locale impossible : ${message(e)}. Exportez une archive.`);
+        this.notify('error', `Sauvegarde locale impossible : ${message(e)}. Exportez le projet.`);
       }
     });
     return this.saving;
   }
   listProjects(): Promise<ProjectEntry[]> { return projects.list(); }
-  async openLocal(id: Id): Promise<void> {
+  async openLocal(id: Id, home = false): Promise<void> {
     await this.run('Ouverture', async () => {
       await this.save();
       const ws = await projects.load(id);
       if (!ws) throw new Error('Projet introuvable sur cet appareil.');
       this.open(ws, await db.get<RemoteLink>('links', id) ?? null);
       this.touched = false;
+      if (home) this.set({ home });
     });
+  }
+  /** Charge un projet sans quitter « Mes projets », pour l'exporter. */
+  async select(id: Id): Promise<boolean> {
+    if (id !== this.state.ws.project.id) await this.openLocal(id, true);
+    return id === this.state.ws.project.id;
   }
   /** Projet vide, gardé hors de la liste tant que rien n'y est fait. */
   private openBlank(): void {
@@ -742,10 +768,50 @@ export class Studio {
 
   /* --------------------------------------------------------------- export */
 
-  async exportMix(o: { format: WavFormat | 'ogg'; normalizeDb: number | null; loopOnly: boolean; stems: boolean }): Promise<void> {
+  private async readPresets(): Promise<Preset[]> {
+    const saved = await db.get<string>('settings', 'presets');
+    return saved ? parsePresets(parseJson(saved)) : [];
+  }
+  /** Relit la liste avant de l'écrire : un autre onglet a pu y ajouter les siens. */
+  private async changePresets(change: (list: Preset[]) => Preset[]): Promise<void> {
+    const presets = change(await this.readPresets());
+    if (presets.length) await db.put('settings', 'presets', presetsToJson(presets)); else await db.delete('settings', 'presets');
+    this.set({ presets });
+  }
+  async savePreset(p: Preset): Promise<void> {
+    try { await this.changePresets((list) => addPresets(list, [p])); this.notify('info', `Preset « ${p.name} » enregistré dans ce navigateur.`); } catch (e) { this.notify('error', message(e)); }
+  }
+  async removePreset(name: string): Promise<void> {
+    try { await this.changePresets((list) => list.filter((p) => p.name !== name)); } catch (e) { this.notify('error', message(e)); }
+  }
+  async importPresets(files: readonly File[]): Promise<void> {
+    await this.run('Import des presets', async () => {
+      const added: Preset[] = [];
+      for (const f of files) {
+        if (f.size > 4 * 1048576) throw new Error(`${f.name} : fichier trop gros pour des presets.`);
+        try { added.push(...parsePresets(parseJson(await f.text()))); } catch (e) { throw new Error(`${f.name} : ${message(e)}`); }
+      }
+      if (!added.length) return;
+      await this.changePresets((list) => addPresets(list, added));
+      this.notify('info', added.length > 1 ? `${added.length} presets importés.` : `Preset « ${added[0]!.name} » importé.`);
+    });
+  }
+  exportPresets(list: readonly Preset[]): void {
+    download(new TextEncoder().encode(presetsToJson(list)), `${list.length === 1 ? safeFileName(list[0]!.name) : 'mes-presets'}.preset.json`, 'application/json');
+  }
+
+  /** Attend que chaque son soit lu, ou déclaré absent. */
+  private async soundsReady(): Promise<void> {
+    while (Object.values(this.state.assets).includes('loading')) await new Promise((r) => setTimeout(r, 50));
+  }
+
+  async exportMix(o: { format: ExportFormat; normalizeDb: number | null; loopOnly: boolean; stems: boolean }): Promise<void> {
     await this.run('Rendu', async () => {
       const p = this.project;
-      if (o.format === 'ogg' && !(await canEncodeOgg())) throw new Error('Ce navigateur ne sait pas encoder en Opus. Choisissez WAV.');
+      if (o.format === 'ogg' && !(await canEncodeOgg())) throw new Error('Ce navigateur ne sait pas écrire d\'OGG. Choisissez MP3.');
+      if (o.format === 'm4a' && !(await canEncodeM4a())) throw new Error('Ce navigateur ne sait pas écrire de M4A. Choisissez MP3.');
+      await this.soundsReady();
+      const { ext, mime } = EXPORT_FORMATS.find((f) => f.id === o.format)!;
       const range = o.loopOnly ? { fromTick: p.loop.start, toTick: p.loop.end, tailSec: 0 } : {};
       const jobs = o.stems
         ? cmd.sortedTracks(p).filter((t) => t.clips.length).map((t) => ({ name: `${safeFileName(p.name)}-${safeFileName(t.name)}`, project: stemProject(p, t.id), normalize: null }))
@@ -755,20 +821,20 @@ export class Studio {
         this.set({ progress: i / jobs.length, busy: jobs.length > 1 ? `Rendu ${i + 1} sur ${jobs.length}` : 'Rendu' });
         const r = await renderMix(job.project, (sha) => this.buffers.get(sha), { ...range, normalizeDb: job.normalize, onProgress: (x) => this.set({ progress: (i + x) / jobs.length }) });
         this.set({ busy: 'Encodage du fichier' });
-        const bytes = o.format === 'ogg' ? await encodeOgg(r.channels) : encodeWav(r.channels, r.sampleRate, o.format);
-        download(bytes, `${job.name}.${o.format === 'ogg' ? 'ogg' : 'wav'}`, o.format === 'ogg' ? 'audio/ogg' : 'audio/wav');
+        const bytes = o.format === 'ogg' ? await encodeOgg(r.channels) : o.format === 'm4a' ? await encodeM4a(r.channels) : o.format === 'mp3' ? await encodeMp3(r.channels) : encodeWav(r.channels, r.sampleRate, o.format);
+        download(bytes, `${job.name}.${ext}`, mime);
       }
     });
   }
   async exportArchive(): Promise<void> {
-    await this.run('Archive', async () => {
+    await this.run('Export du projet', async () => {
       const { bytes, missing } = await exportBundle(this.normalized(), this.assetStore);
       download(bytes, `${safeFileName(this.state.ws.project.name)}.freeband.zip`, 'application/zip');
-      if (missing.length) this.notify('info', `${missing.length} média(s) absent(s) de cet appareil ne sont pas dans l'archive.`);
+      if (missing.length) this.notify('info', `${missing.length} média(s) absent(s) de cet appareil ne sont pas dans le fichier.`);
     });
   }
   async importArchive(file: File): Promise<void> {
-    await this.run('Import de l\'archive', async () => {
+    await this.run('Import du projet', async () => {
       const ws = await importBundle(new Uint8Array(await file.arrayBuffer()), this.assetStore);
       await this.save();
       this.open(ws, await db.get<RemoteLink>('links', ws.project.id) ?? null);
@@ -979,12 +1045,14 @@ export class Studio {
       this.set({ home: false });
       const relays = parseRelays(settings.relays), ice = this.ice();
       this.set({ rejoin: null, notice: null, room: { code, via, phase: 'seeking', me: '', members: [], max: settings.roomPeople, maxMb: settings.roomMb } });
+      // Avant l'arrivée des invités : ensuite, chacun n'ajoute que sa propre fiche.
+      if (mode === 'create') { const ws = enroll(this.state.ws, this.self()); if (ws !== this.state.ws) this.commit(ws); }
       const secrets = await roomSecrets(code);
       const box = via === 'relay' ? new RelayMailbox(relays, secrets.topic) : (() => { const l = this.needLink(); return new GitLabMailbox(this.api(l.host), l.upstream?.projectId ?? l.projectId, secrets.topic); })();
       const mine = (): boolean => this.room === room;
       room = new LiveRoom(secrets, box, {
         assets: this.assetStore, partials: idbPartials,
-        name: () => this.author(), workspace: () => this.state.ws,
+        name: () => this.author(), person: () => this.state.settings.person, workspace: () => this.state.ws,
         show: (ws) => this.receive(ws),
         reconcile: (current, signal) => this.reconcile(current, signal),
         backup: (reason) => this.backup(reason),

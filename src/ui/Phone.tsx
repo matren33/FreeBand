@@ -115,7 +115,8 @@ function TrackSheet({ track: t }: { track: Track }) {
     {t.kind === 'instrument' && <Row icon={<Icon name="piano" />} label="Jouer l'instrument" onClick={go(() => { if (studio.state.bottom !== 'play') studio.togglePlayPanel(); })} />}
     {t.kind === 'instrument' && <Row icon={<Icon name="plus" />} label="Nouveau motif" detail="À la tête de lecture" onClick={go(() => studio.addMidiClip(t.id, here()))} />}
     {t.kind === 'audio' && <Row icon={<Icon name="import" />} label="Importer un son ici" detail="À la tête de lecture" onClick={go(() => pickSounds(t.id, here()))} />}
-    <Row icon={<Icon name="sliders" />} label="Son, effets et couleur" detail={t.effects.length ? `${t.effects.length} effet${t.effects.length > 1 ? 's' : ''}` : 'Aucun effet'} onClick={go(() => studio.patch({ side: 'track' }))} />
+    <Row icon={<Icon name="fx" />} label="Effets" detail={t.effects.length ? `${t.effects.length} effet${t.effects.length > 1 ? 's' : ''}` : 'Aucun effet'} onClick={go(() => studio.patch({ side: null, bottom: 'effects' }))} />
+    <Row icon={<Icon name="sliders" />} label="Son, sortie et couleur" onClick={go(() => studio.patch({ side: 'track' }))} />
     <Row icon={<Icon name="up" />} label="Monter la piste" onClick={() => studio.edit((p) => cmd.moveTrack(p, t.id, -1))} />
     <Row icon={<Icon name="down" />} label="Descendre la piste" onClick={() => studio.edit((p) => cmd.moveTrack(p, t.id, 1))} />
     <Row icon={<Icon name="trash" />} label="Supprimer la piste" danger onClick={go(() => askRemoveTrack(t))} />
@@ -136,7 +137,7 @@ export function Sheets({ openDialog }: { openDialog: OpenDialog }) {
       {open === 'add' && <AddSheet />}
       {open === 'track' && track && <TrackSheet track={track} />}
       {open === 'share' && <>
-        <Row icon={<Icon name="export" />} label="Exporter l'audio ou l'archive" detail="WAV, OGG, pistes séparées" onClick={go(() => openDialog('export'))} />
+        <Row icon={<Icon name="export" />} label="Exporter" detail="MP3, M4A, WAV, ou le projet entier" onClick={go(() => openDialog('export'))} />
         <Row icon={<Icon name="people" />} label="Salon en direct" detail="Composer à plusieurs avec un code" onClick={go(() => studio.patch({ side: 'p2p' }))} />
         <Row icon={<Icon name="cloud" />} label="Publier sur GitLab" detail="Versions, branches et propositions" onClick={go(() => studio.patch({ side: 'gitlab' }))} />
       </>}

@@ -1,13 +1,13 @@
 import { setCover, sortedTracks } from '../model/commands';
 import { workspaceHash } from '../model/hash';
-import type { Id, Project, Workspace } from '../model/schema';
+import type { Id, Person, Project, Workspace } from '../model/schema';
 import { secondsToTicks } from '../model/time';
 import { parseAnnotations, parseProject } from '../model/validate';
 import { db } from './db';
 
 /** Une piste en miniature : sa couleur et ses clips, de 0 à 1 sur la durée du morceau. */
 export interface Strip { color: number; clips: [start: number, length: number][] }
-export interface ProjectEntry { id: Id; name: string; updatedAt: number; cover: string | null; strips: Strip[] }
+export interface ProjectEntry { id: Id; name: string; updatedAt: number; cover: string | null; strips: Strip[]; people: Person[] }
 interface ProjectRecord { id: Id; name: string; updatedAt: number; workspace: Workspace }
 interface SnapshotRecord { hash: string; projectId: Id; at: number; workspace: Workspace }
 
@@ -36,7 +36,7 @@ export const projects = {
   },
   async list(): Promise<ProjectEntry[]> {
     const all = await db.all<ProjectRecord>('projects');
-    return all.map(({ id, name, updatedAt, workspace: { project } }) => ({ id, name, updatedAt, cover: project.cover ?? null, strips: stripsOf(project) })).sort((a, b) => b.updatedAt - a.updatedAt);
+    return all.map(({ id, name, updatedAt, workspace: { project } }) => ({ id, name, updatedAt, cover: project.cover ?? null, strips: stripsOf(project), people: project.people ?? [] })).sort((a, b) => b.updatedAt - a.updatedAt);
   },
   async setCover(id: Id, cover: string | null): Promise<void> {
     const ws = await this.load(id);

@@ -8,10 +8,11 @@ import type { Doing, Place } from '../p2p/live';
 import { studio } from '../state/studio';
 import { useSelect } from '../state/store';
 import { drawArrange, laneY, LANE_H, LANE_PAD, layoutRows, LOOP_H, ROW_H, RULER_H, type Row } from './arrange-draw';
-import { formatParam, fromUnit, IconButton, Meter, useFrame, useStudio } from './controls';
+import { formatParam, fromUnit, IconButton, useFrame, useStudio } from './controls';
 import { askRemoveTrack } from './confirm';
 import { Icon, TrackIcon } from './icons';
 import { newTrackItems, openMenu, pickSounds, trackMenu, type MenuContent } from './menu';
+import { VolumeBar } from './Mixer';
 import { Cursors, personColor } from './People';
 import { openSheet } from './Phone';
 import { tape } from './theme';
@@ -486,11 +487,11 @@ function PhoneHeader({ row, active }: { row: Row; active: boolean }) {
         <TrackIcon track={t} color={color} />
         <button type="button" class="name" style={{ color }} aria-label={`${t.name}. ${active ? 'Ouvrir les réglages' : 'Choisir la piste'}`} onClick={(e) => { e.stopPropagation(); press(); }}>{t.name}</button>
         <div class="header-buttons">
-          <button type="button" class="fx" aria-label={`Effets de ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.patch({ track: t.id, side: 'track' }); }}>{t.effects.length ? `${t.effects.length} Fx` : '+ Fx'}</button>
+          <button type="button" class="fx" aria-label={`Effets de ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.patch({ track: t.id, side: null, bottom: 'effects' }); }}>{t.effects.length ? `${t.effects.length} Fx` : '+ Fx'}</button>
           {t.mute && <button type="button" class="toggle" aria-pressed={true} aria-label={`Rétablir ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.edit((p) => cmd.updateTrack(p, t.id, { mute: false })); }}>M</button>}
           {t.solo && <button type="button" class="toggle" aria-pressed={true} aria-label={`Ne plus isoler ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.edit((p) => cmd.updateTrack(p, t.id, { solo: false })); }}>S</button>}
         </div>
-        <Meter id={t.id} />
+        <VolumeBar track={t} />
       </div>
       {row.lane && <LaneSelect row={row} />}
     </div>
@@ -499,7 +500,7 @@ function PhoneHeader({ row, active }: { row: Row; active: boolean }) {
 
 function Header({ row, active }: { row: Row; active: boolean }) {
   const t = row.track;
-  const recording = useStudio((s) => s.recording && s.track === t.id);
+  const recording = useStudio((s) => s.recording && s.track === t.id), rack = useStudio((s) => s.bottom === 'effects' && s.track === t.id);
   const set = (p: Partial<Track>, key = '') => studio.edit((q) => cmd.updateTrack(q, t.id, p), key);
   return (
     <div class={`header${active ? ' active' : ''}`} style={{ height: `${row.h}px` }} onPointerDown={() => studio.patch({ track: t.id })} onContextMenu={(e) => openMenu(e, trackMenu(t))}>
@@ -510,9 +511,10 @@ function Header({ row, active }: { row: Row; active: boolean }) {
         <div class="header-buttons">
           <button type="button" class="toggle" aria-pressed={t.mute} aria-label={`Couper ${t.name}`} title="Couper (mute)" onClick={() => set({ mute: !t.mute })}>M</button>
           <button type="button" class="toggle" aria-pressed={t.solo} aria-label={`Isoler ${t.name}`} title="Isoler (solo)" onClick={() => set({ solo: !t.solo })}>S</button>
+          <button type="button" class="toggle" aria-pressed={rack} aria-label={`Effets de ${t.name}`} title="Effets (E)" onClick={() => studio.patch({ track: t.id, bottom: rack ? null : 'effects' })}>Fx</button>
           <IconButton icon="curve" label="Automation" active={!!row.lane} onClick={() => studio.patch({ lanes: { ...studio.state.lanes, [t.id]: row.lane ? undefined : 'volume' } })} />
         </div>
-        <Meter id={t.id} />
+        <VolumeBar track={t} />
         {recording && <span class="rec-label">Enregistrement</span>}
       </div>
       {row.lane && <LaneSelect row={row} />}

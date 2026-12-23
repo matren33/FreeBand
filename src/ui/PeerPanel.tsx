@@ -3,7 +3,7 @@ import { songBytes } from '../p2p/live';
 import { formatBytes, studio } from '../state/studio';
 import { useSelect } from '../state/store';
 import { Field, useStudio } from './controls';
-import { activity, personColor } from './People';
+import { activity, Participants, personColor } from './People';
 
 const copy = async (text: string, done = 'Code copié.') => { try { await navigator.clipboard.writeText(text); studio.notify('info', done); } catch { studio.notify('info', 'Copiez le code à la main.'); } };
 
@@ -68,6 +68,7 @@ export function PeerPanel() {
     <>
       <div class="panel-head"><h2>Salon en direct</h2></div>
       <LiveRoomSection />
+      <Participants />
       {s.transfer && <div class="stack" role="status"><span>{s.transfer.label} : {formatBytes(s.transfer.received)} sur {formatBytes(s.transfer.total)}</span><progress max={s.transfer.total} value={s.transfer.received} /></div>}
       {s.peers.length > 0 && <section>
         <h3>Connectés</h3>

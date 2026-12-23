@@ -6,7 +6,7 @@ import { formatBytes, studio } from '../state/studio';
 import { askRemoveProject } from './confirm';
 import { IconButton, useStudio } from './controls';
 import { Icon } from './icons';
-import { applyCover, openMenu, pickArchive, pickCover, toggleMenu, type MenuList } from './menu';
+import { applyCover, openMenu, pickCover, pickProject, toggleMenu, type MenuList } from './menu';
 import { tape } from './theme';
 import type { OpenDialog } from './TopBar';
 
@@ -32,13 +32,15 @@ function Cover({ project: p }: { project: ProjectEntry }) {
   );
 }
 
-function Card({ project: p, open, refresh }: { project: ProjectEntry; open: boolean; refresh: () => void }) {
+function Card({ project: p, open, refresh, openDialog }: { project: ProjectEntry; open: boolean; refresh: () => void; openDialog: OpenDialog }) {
   const inRoom = useStudio((s) => !!s.room) && open;
+  const self = useStudio((s) => s.settings.person), others = p.people.filter((x) => x.id !== self).map((x) => x.name);
   const [over, setOver] = useState(false);
   const enter = () => void studio.enter(p.id);
   const choose = () => pickCover(p.id, refresh);
   const items = (): MenuList => [
     { label: 'Ouvrir', run: enter },
+    { label: 'Exporter…', run: () => void studio.select(p.id).then((ok) => { if (ok) openDialog('export'); }) },
     { label: p.cover ? 'Changer l\'image…' : 'Ajouter une image…', run: choose },
     !!p.cover && { label: 'Retirer l\'image', run: () => void studio.run('Retrait de l\'image', () => studio.setCover(p.id, null)).then(refresh) },
     null,
@@ -61,6 +63,7 @@ function Card({ project: p, open, refresh }: { project: ProjectEntry; open: bool
       <div class="card-foot">
         <div class="card-text">
           <h2 title={p.name}>{p.name}</h2>
+          {others.length > 0 && <p class="with" title={others.join(', ')}>Avec {others.join(', ')}</p>}
           <p class="meta">{inRoom ? 'Salon en cours' : when(p.updatedAt)}</p>
         </div>
         <button type="button" class="icon" title="Autres actions" aria-label={`Autres actions pour ${p.name}`} aria-haspopup="menu" onClick={(e) => toggleMenu(e.currentTarget, p.name, items())}><Icon name="more" /></button>
@@ -86,12 +89,12 @@ export function Home({ openDialog, children }: { openDialog: OpenDialog; childre
       <div class="home-body">
         <div class="home-head">
           <h1>Mes projets</h1>
-          <button type="button" onClick={pickArchive}>Importer une archive</button>
+          <button type="button" title="Un projet FreeBand, ou des sons pour en créer un" onClick={pickProject}>Importer</button>
           <button type="button" class="primary" onClick={() => void studio.newProject()}>Nouveau projet</button>
         </div>
         {list && (list.length
-          ? <ul class="cards">{list.map((p) => <Card key={p.id} project={p} open={p.id === current} refresh={refresh} />)}</ul>
-          : <p class="home-empty">Aucun projet sur cet appareil. Créez-en un, ou importez une archive.</p>)}
+          ? <ul class="cards">{list.map((p) => <Card key={p.id} project={p} open={p.id === current} refresh={refresh} openDialog={openDialog} />)}</ul>
+          : <p class="home-empty">Aucun projet sur cet appareil. Créez-en un, ou importez-en un.</p>)}
         {copies.length > 0 && <section class="copies">
           <h2>Copies de sécurité des salons</h2>
           <p class="meta">Prises quand la connexion coupe et avant de réunir deux versions. Une copie s'ouvre comme un projet à part.</p>

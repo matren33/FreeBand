@@ -1,21 +1,125 @@
 [
-  { "name": "Voix claire", "effects": [
-    { "type": "eq", "params": { "lowCut": 90, "midFreq": 3200, "midGain": 2.5, "midQ": 0.8, "highGain": 2 } },
-    { "type": "compressor", "params": { "threshold": -22, "ratio": 3.5, "attack": 0.006, "release": 0.14, "makeup": 2 } },
-    { "type": "reverb", "params": { "decay": 1.2, "preDelay": 0.03, "mix": 0.14 } } ] },
-  { "name": "Voix cassette", "effects": [
-    { "type": "eq", "params": { "lowCut": 320, "midFreq": 1600, "midGain": 5, "midQ": 0.7, "highGain": -9 } },
-    { "type": "saturation", "params": { "drive": 18, "tone": 4200, "output": -7 } },
-    { "type": "delay", "params": { "time": 0.11, "feedback": 0.18, "tone": 2800, "mix": 0.2 } } ] },
-  { "name": "Basse serrée", "effects": [
-    { "type": "eq", "params": { "lowCut": 35, "lowGain": 2, "midFreq": 420, "midGain": -3, "midQ": 1.1 } },
-    { "type": "compressor", "params": { "threshold": -24, "ratio": 5, "attack": 0.02, "release": 0.12, "makeup": 2 } },
-    { "type": "saturation", "params": { "drive": 9, "tone": 5200, "output": -4, "mix": 0.4 } } ] },
-  { "name": "Batterie parallèle", "effects": [
-    { "type": "compressor", "params": { "threshold": -30, "ratio": 8, "attack": 0.004, "release": 0.09 } },
-    { "type": "saturation", "params": { "drive": 12, "tone": 14000, "output": -5, "mix": 0.35 } } ] },
-  { "name": "Guitare lointaine", "effects": [
-    { "type": "eq", "params": { "lowCut": 140, "midFreq": 900, "midGain": -2, "highGain": -4 } },
-    { "type": "delay", "params": { "time": 0.42, "feedback": 0.45, "tone": 3200, "mix": 0.3 } },
-    { "type": "reverb", "params": { "decay": 4.2, "preDelay": 0.04, "tone": 4800, "mix": 0.38 } } ] }
+  { "name": "Voix claire", "group": "Voix", "effects": [
+    {"type":"eq","params":{"lowCut":90,"midFreq":3200,"midGain":2.5,"midQ":0.8,"highGain":2}},
+    {"type":"compressor","params":{"threshold":-22,"ratio":3.5,"attack":0.006,"release":0.14,"makeup":2}},
+    {"type":"reverb","params":{"decay":1.2,"preDelay":0.03,"mix":0.14}} ] },
+  { "name": "Voix cassette", "group": "Voix", "effects": [
+    {"type":"eq","params":{"lowCut":320,"midFreq":1600,"midGain":5,"midQ":0.7,"highGain":-9}},
+    {"type":"saturation","params":{"drive":18,"tone":4200,"output":-7}},
+    {"type":"delay","params":{"time":0.11,"feedback":0.18,"tone":2800,"mix":0.2}} ] },
+  { "name": "Basse serrée", "group": "Basse", "effects": [
+    {"type":"eq","params":{"lowCut":35,"lowGain":2,"midFreq":420,"midGain":-3,"midQ":1.1}},
+    {"type":"compressor","params":{"threshold":-24,"ratio":5,"attack":0.02,"release":0.12,"makeup":2}},
+    {"type":"saturation","params":{"drive":9,"tone":5200,"output":-4,"mix":0.4}} ] },
+  { "name": "Batterie parallèle", "group": "Batterie", "effects": [
+    {"type":"compressor","params":{"threshold":-30,"ratio":8,"attack":0.004,"release":0.09}},
+    {"type":"saturation","params":{"drive":12,"tone":14000,"output":-5,"mix":0.35}} ] },
+  { "name": "Guitare lointaine", "group": "Guitare", "effects": [
+    {"type":"eq","params":{"lowCut":140,"midFreq":900,"midGain":-2,"highGain":-4}},
+    {"type":"delay","params":{"time":0.42,"feedback":0.45,"tone":3200,"mix":0.3}},
+    {"type":"reverb","params":{"decay":4.2,"preDelay":0.04,"tone":4800,"mix":0.38}} ] },
+  { "name": "Voix radio", "group": "Voix", "effects": [
+    {"type":"gate","params":{"threshold":-48,"range":-30}},
+    {"type":"eq","params":{"lowCut":100,"midFreq":300,"midGain":-2.5,"highGain":3}},
+    {"type":"deesser","params":{}},
+    {"type":"opto","params":{"squeeze":0.55,"gain":2}},
+    {"type":"maximizer","params":{"gain":3}} ] },
+  { "name": "Rap moderne", "group": "Voix", "effects": [
+    {"type":"autoTune","params":{"scale":2,"speed":0.04,"amount":0.8}},
+    {"type":"eq","params":{"lowCut":110,"midFreq":3500,"midGain":2.5,"highGain":3}},
+    {"type":"deesser","params":{"threshold":-34}},
+    {"type":"compressor","params":{"threshold":-24,"ratio":5,"attack":0.004,"release":0.1,"makeup":2}},
+    {"type":"doubler","params":{"mix":0.22}},
+    {"type":"pingPong","params":{"time":0.28,"feedback":0.25,"mix":0.12}} ] },
+  { "name": "Auto-tune marqué", "group": "Voix", "effects": [
+    {"type":"autoTune","params":{"scale":1,"speed":0,"amount":1}},
+    {"type":"eq","params":{"lowCut":120,"highGain":4}},
+    {"type":"compressor","params":{"threshold":-22,"ratio":4}},
+    {"type":"space","params":{"type":1,"mix":0.18}} ] },
+  { "name": "Chœur large", "group": "Voix", "effects": [
+    {"type":"doubler","params":{"detune":18,"time":0.026,"width":1,"mix":0.6}},
+    {"type":"chorus","params":{"rate":0.4,"mix":0.3}},
+    {"type":"space","params":{"type":2,"size":0.7,"mix":0.3}} ] },
+  { "name": "Téléphone", "group": "Voix", "effects": [
+    {"type":"filter","params":{"type":2,"freq":1500,"resonance":1.4}},
+    {"type":"distortion","params":{"drive":14,"tone":4000,"output":-9}},
+    {"type":"bitcrusher","params":{"bits":9,"rate":11000,"mix":0.6}} ] },
+  { "name": "Robot", "group": "Voix", "effects": [
+    {"type":"pitch","params":{"semitones":-3}},
+    {"type":"ringMod","params":{"freq":70,"mix":0.6}},
+    {"type":"flanger","params":{"rate":0.1,"feedback":0.7,"mix":0.4}} ] },
+  { "name": "Voix grave", "group": "Voix", "effects": [
+    {"type":"pitch","params":{"semitones":-5}},
+    {"type":"eq3","params":{"low":3,"high":2}},
+    {"type":"opto","params":{"squeeze":0.5}} ] },
+  { "name": "Ampli clair", "group": "Guitare", "effects": [
+    {"type":"compressor","params":{"threshold":-20,"ratio":2.5}},
+    {"type":"amp","params":{"drive":8,"treble":2,"output":-4}},
+    {"type":"tremolo","params":{"rate":4.5,"depth":0.2}},
+    {"type":"reverb","params":{"decay":1.6,"mix":0.2}} ] },
+  { "name": "Rock saturé", "group": "Guitare", "effects": [
+    {"type":"gate","params":{"threshold":-50}},
+    {"type":"amp","params":{"drive":30,"bass":2,"mid":3,"treble":3,"output":-13}},
+    {"type":"delay","params":{"time":0.36,"feedback":0.25,"mix":0.14}} ] },
+  { "name": "Fuzz années 70", "group": "Guitare", "effects": [
+    {"type":"distortion","params":{"type":1,"drive":32,"tone":3800,"output":-14}},
+    {"type":"phaser","params":{"rate":0.3,"depth":0.7}},
+    {"type":"tapeEcho","params":{"mix":0.2}} ] },
+  { "name": "Surf", "group": "Guitare", "effects": [
+    {"type":"amp","params":{"drive":10,"treble":3,"output":-5}},
+    {"type":"tremolo","params":{"rate":6,"depth":0.55}},
+    {"type":"space","params":{"type":1,"size":1.2,"mix":0.4}} ] },
+  { "name": "Basse optique", "group": "Basse", "effects": [
+    {"type":"eq3","params":{"low":2,"mid":-2}},
+    {"type":"opto","params":{"squeeze":0.6,"gain":1}} ] },
+  { "name": "Basse grondante", "group": "Basse", "effects": [
+    {"type":"octaver","params":{"low":0.5}},
+    {"type":"distortion","params":{"drive":18,"tone":2600,"output":-13,"mix":0.45}},
+    {"type":"compressor","params":{"threshold":-24,"ratio":5}} ] },
+  { "name": "Batterie percutante", "group": "Batterie", "effects": [
+    {"type":"transient","params":{"attack":7,"sustain":-2}},
+    {"type":"eq3","params":{"low":3,"mid":-2,"high":3}},
+    {"type":"maximizer","params":{"gain":3}} ] },
+  { "name": "Batterie sèche", "group": "Batterie", "effects": [
+    {"type":"transient","params":{"attack":3,"sustain":-10}},
+    {"type":"gate","params":{"threshold":-34,"hold":0.03,"release":0.06}} ] },
+  { "name": "Batterie géante", "group": "Batterie", "effects": [
+    {"type":"compressor","params":{"threshold":-28,"ratio":6,"attack":0.02,"release":0.1}},
+    {"type":"space","params":{"type":4,"size":1.3,"mix":0.4}} ] },
+  { "name": "Lo-fi", "group": "Batterie", "effects": [
+    {"type":"bitcrusher","params":{"bits":10,"rate":14000}},
+    {"type":"filter","params":{"freq":6500,"resonance":1}},
+    {"type":"vibrato","params":{"rate":0.7,"depth":0.12}},
+    {"type":"saturation","params":{"drive":12,"output":-6}} ] },
+  { "name": "Orgue tournant", "group": "Claviers", "effects": [
+    {"type":"saturation","params":{"drive":8,"mix":0.5}},
+    {"type":"rotary","params":{"rate":6}},
+    {"type":"reverb","params":{"mix":0.15}} ] },
+  { "name": "Piano électrique", "group": "Claviers", "effects": [
+    {"type":"chorus","params":{"rate":0.6,"mix":0.4}},
+    {"type":"autoPan","params":{"rate":2.2,"depth":0.45}},
+    {"type":"space","params":{"type":0,"mix":0.2}} ] },
+  { "name": "Nappe céleste", "group": "Claviers", "effects": [
+    {"type":"chorus","params":{"depth":0.6,"mix":0.5}},
+    {"type":"shimmer","params":{"decay":6,"mix":0.5}},
+    {"type":"stereo","params":{"width":1.6}} ] },
+  { "name": "Sous l'eau", "group": "Ambiances", "effects": [
+    {"type":"autoFilter","params":{"rate":0.15,"depth":0.4,"freq":450,"resonance":3}},
+    {"type":"vibrato","params":{"rate":0.8,"depth":0.3}},
+    {"type":"reverb","params":{"decay":4,"tone":2200,"mix":0.45}} ] },
+  { "name": "À l'envers", "group": "Ambiances", "effects": [
+    {"type":"space","params":{"type":3,"size":1.2,"mix":0.6}},
+    {"type":"pingPong","params":{"mix":0.25}} ] },
+  { "name": "Dub", "group": "Ambiances", "effects": [
+    {"type":"filter","params":{"type":1,"freq":180,"resonance":1}},
+    {"type":"tapeEcho","params":{"time":0.42,"feedback":0.72,"wow":0.5,"mix":0.45}} ] },
+  { "name": "Master doux", "group": "Master", "effects": [
+    {"type":"eq3","params":{"low":1,"high":1.5}},
+    {"type":"compressor","params":{"threshold":-14,"ratio":1.8,"attack":0.03,"release":0.25}},
+    {"type":"maximizer","params":{"gain":2}} ] },
+  { "name": "Master fort", "group": "Master", "effects": [
+    {"type":"multiband","params":{"low":0.4,"mid":0.35,"high":0.3}},
+    {"type":"exciter","params":{"amount":0.15}},
+    {"type":"stereo","params":{"width":1.15,"spread":0}},
+    {"type":"maximizer","params":{"gain":6}} ] }
 ]

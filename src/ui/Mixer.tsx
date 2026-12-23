@@ -13,9 +13,23 @@ import { tape } from './theme';
 const toFader = (db: number): number => toUnit(db, VOLUME_SPEC) ** 1.8;
 const fromFader = (u: number): number => Math.round(fromUnit(u ** (1 / 1.8), VOLUME_SPEC) * 10) / 10;
 
-function Fader({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+export function Fader({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   return <input class="fader" type="range" min="0" max="1" step="0.001" aria-label={`Volume ${label}`} aria-valuetext={formatParam(value, VOLUME_SPEC)} value={toFader(value)}
     onInput={(e) => onChange(fromFader(Number(e.currentTarget.value)))} onDblClick={() => onChange(0)} />;
+}
+
+/** Volume dans l'en-tête d'une piste : le niveau du son s'allume dans la barre elle-même. */
+export function VolumeBar({ track: t }: { track: Track }) {
+  const text = formatParam(t.volumeDb, VOLUME_SPEC);
+  const set = (volumeDb: number) => studio.edit((p) => updateTrack(p, t.id, { volumeDb }), `vol-${t.id}`);
+  return (
+    <div class="volume" title={`Volume : ${text}. Double-clic : 0 dB`} style={{ '--at': String(toFader(t.volumeDb)) }} onClick={(e) => e.stopPropagation()}>
+      <div class="volume-bar"><Meter id={t.id} />
+        <input type="range" min="0" max="1" step="0.001" aria-label={`Volume de ${t.name}`} aria-valuetext={text} value={toFader(t.volumeDb)}
+          onInput={(e) => set(fromFader(Number(e.currentTarget.value)))} onDblClick={() => set(0)} /></div>
+      <output>{text}</output>
+    </div>
+  );
 }
 
 export function OutputSelect({ project, track }: { project: Project; track: Track }) {
@@ -61,7 +75,7 @@ export function Mixer() {
             onInput={(e) => studio.edit((p) => ({ ...p, master: { ...p.master, limiter: { ...p.master.limiter, ceilingDb: Number(e.currentTarget.value) } } }), 'ceiling')} /><output>{formatParam(master.limiter.ceilingDb, VOLUME_SPEC)}</output></label>
           <div class="fader-row"><Meter id="master" /><Fader label="master" value={master.volumeDb} onChange={(v) => studio.edit((p) => ({ ...p, master: { ...p.master, volumeDb: v } }), 'vol-master')} /></div>
           <output class="db">{formatParam(master.volumeDb, VOLUME_SPEC)}</output>
-          <button type="button" onClick={() => studio.patch({ track: null, side: 'track' })}>Effets</button>
+          <button type="button" onClick={() => studio.patch({ track: null, bottom: 'effects' })}>Effets</button>
         </div>
       </div>
     </section>

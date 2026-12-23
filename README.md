@@ -39,9 +39,32 @@ Deux moyens, au choix de la personne qui utilise le studio :
 
 ## Mes projets
 
-Le site s'ouvre sur « Mes projets » : une carte par musique enregistrée dans ce navigateur, la dernière modifiée en premier. Dans le studio, un clic sur « FreeBand » (ou la flèche, sur téléphone) y ramène.
+Le site s'ouvre sur « Mes projets » : une carte par musique enregistrée dans ce navigateur, la dernière modifiée en premier. Dans le studio, un clic sur « FreeBand » (ou la flèche, sur téléphone) y ramène. Le menu « … » d'une carte exporte ou efface le projet. « Importer » accepte un projet exporté, ou des sons pour en créer un.
 
-**Image du projet.** Le bouton image de la carte, une image glissée sur la carte, ou Menu, Projet, « Ajouter une image au projet ». Elle est recadrée en carré au centre et réduite à 640 pixels. Elle voyage avec la musique : salon, archive et dépôt GitLab. Sans image, la carte montre l'arrangement en miniature.
+**Image du projet.** Le bouton image de la carte, une image glissée sur la carte, ou Menu, Projet, « Ajouter une image au projet ». Elle est recadrée en carré au centre et réduite à 640 pixels. Elle voyage avec la musique : salon, export et dépôt GitLab. Sans image, la carte montre l'arrangement en miniature.
+
+## Participants
+
+Le bouton aux deux silhouettes, en haut à droite, montre qui a modifié la musique et sur quelles pistes. Dans un salon, il montre aussi qui est en ligne et ce que chacun fait. La liste suit le projet : export, salon, dépôt. Elle contient le nom choisi à la première visite et un identifiant tiré au hasard, propre au navigateur. Les changements faits avant cette version n'y figurent pas.
+
+## Effets
+
+Le bouton Fx d'une piste, ou la touche E, ouvre le rack : une carte illustrée par effet, dans l'ordre où le son les traverse. 37 effets, rangés par famille : voix (correction de justesse, hauteur, doubleur), timbre, dynamique, saturation, modulation, espace et stéréo.
+
+- **Boutons** : glissez vers le haut ou le bas, Maj pour plus de finesse, double-clic pour la valeur par défaut. Le clic droit propose d'automatiser le réglage.
+- **Presets** : les flèches passent de l'un à l'autre. « Enregistrer » garde les vôtres dans ce navigateur, pour tous vos projets. Ils s'exportent et s'importent en fichier, un par un ou tous ensemble.
+
+## Exporter
+
+| Format | Pour quoi |
+| --- | --- |
+| MP3 256 kbit/s | Lu partout, 6 fois plus léger qu'un WAV 16 bits |
+| M4A 192 kbit/s | 8 fois plus léger, plus fidèle que le MP3 à poids égal. Absent de Firefox |
+| OGG 192 kbit/s | Le meilleur son pour son poids, moins bien accepté |
+| WAV 16, 24 ou 32 bits | Sans perte, lourd |
+| Projet FreeBand | Pistes et réglages, à rouvrir avec « Importer » |
+
+Le MP3 est écrit par [lamejs](https://github.com/zhuker/lamejs) (LGPL-3.0), chargé seulement à l'export.
 
 ## Paroles et notes
 
@@ -96,6 +119,7 @@ Le clic droit ouvre un menu propre à l'élément visé : clip, piste, règle, a
 | S | Couper à la tête de lecture |
 | L, C | Boucle, métronome |
 | I | Ouvrir ou fermer l'instrument à jouer |
+| E | Ouvrir ou fermer les effets |
 | Ctrl+Z, Ctrl+Maj+Z | Annuler, rétablir |
 | Ctrl+D, Ctrl+C, Ctrl+V, Suppr | Dupliquer, copier, coller, supprimer |
 | Ctrl + molette | Zoomer |

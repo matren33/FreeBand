@@ -52,11 +52,14 @@ function pickFiles(accept: string, multiple: boolean, use: (files: File[]) => vo
 }
 /** Sans piste audio donnée, chaque son reçoit la sienne. */
 export const pickSounds = (trackId: Id | null, at: Ticks): void =>
-  pickFiles(['audio/*', ...Object.keys(AUDIO_TYPES).map((x) => `.${x}`)].join(','), true, (files) => void studio.importFiles(files, trackId, at));
+  pickFiles(SOUND_FILES, true, (files) => void studio.importFiles(files, trackId, at));
 /** Une image choisie devient celle du projet. */
 export const applyCover = (id: Id, file: File): Promise<void | undefined> => studio.run('Préparation de l\'image', async () => studio.setCover(id, await coverFromFile(file)));
 export const pickCover = (id: Id, then: () => void = () => undefined): void => pickFiles('image/*', false, ([file]) => { if (file) void applyCover(id, file).then(then); });
+const SOUND_FILES = ['audio/*', ...Object.keys(AUDIO_TYPES).map((x) => `.${x}`)].join(',');
 export const pickArchive = (): void => pickFiles('.zip', false, ([file]) => { if (file) void studio.importArchive(file); });
+export const pickProject = (): void => pickFiles(`.zip,${SOUND_FILES}`, true, (files) => void studio.importAsProject(files));
+export const pickPresets = (): void => pickFiles('.json,application/json', true, (files) => void studio.importPresets(files));
 
 export const newTrackItems = (): MenuItem[] => [
   { label: 'Nouvelle piste audio', run: () => studio.addTrack('audio') },
@@ -76,7 +79,8 @@ export function trackMenu(t: Track): MenuContent {
       t.kind === 'audio' && { label: 'Importer un son ici…', run: () => pickSounds(t.id, studio.engine.position()) },
       t.kind === 'instrument' && { label: 'Jouer cet instrument', hint: 'I', run: () => { studio.patch({ track: t.id }); if (studio.state.bottom !== 'play') studio.togglePlayPanel(); } },
       t.kind === 'instrument' && { label: 'Nouveau motif', run: () => studio.addMidiClip(t.id, studio.engine.position()) },
-      { label: 'Réglages et effets', run: () => studio.patch({ track: t.id, side: 'track' }) },
+      { label: 'Effets', hint: 'E', run: () => studio.patch({ track: t.id, bottom: 'effects' }) },
+      { label: 'Réglages de la piste', run: () => studio.patch({ track: t.id, side: 'track' }) },
       null,
       { label: t.mute ? 'Rétablir le son' : 'Rendre muette', run: () => set({ mute: !t.mute }) },
       { label: t.solo ? 'Ne plus isoler' : 'Isoler', run: () => set({ solo: !t.solo }) },

@@ -20,7 +20,8 @@ import type { Description } from './webrtc';
  * - Deux hôtes pour un même code (réseau coupé en deux) : celui qui a le moins de membres rejoint l'autre.
  */
 
-export const LIVE_VERSION = 1;
+/** 2 : la musique garde la liste de ses participants. */
+export const LIVE_VERSION = 2;
 export const PEOPLE = ['#ff9f43', '#4cc9f0', '#f368e0', '#7bed9f', '#ffe066', '#ff6b6b', '#c8b6ff', '#e0e0e0'] as const;
 
 export type Doing = 'idle' | 'listen' | 'record' | 'move' | 'trim' | 'automation' | 'notes' | 'mix' | 'sound' | 'import' | 'edit' | 'compare' | 'away';
@@ -28,13 +29,14 @@ const DOINGS = new Set<string>(['idle', 'listen', 'record', 'move', 'trim', 'aut
 /** Pointeur dans l'arrangement (`y` : fraction de la hauteur de la piste) ou dans le piano roll (`y` : hauteur de note). */
 export interface Place { in: 'arrange' | 'piano'; id: string; tick: number; y: number }
 export interface Presence { at: Place | null; clips: string[]; doing: Doing; on: string | null }
-export interface Member { id: string; name: string; color: number; host: boolean }
+/** `id` change à chaque salon ; `person` est la fiche de la personne dans la musique. */
+export interface Member { id: string; person: string; name: string; color: number; host: boolean }
 export const IDLE: Presence = { at: null, clips: [], doing: 'idle', on: null };
 
 export type Phase = 'seeking' | 'host' | 'comparing' | 'guest' | 'lost' | 'closed';
 
 type Message = TransferMessage
-  | { type: 'join'; v: number; name: string }
+  | { type: 'join'; v: number; name: string; person: string }
   | { type: 'welcome'; v: number; state: unknown; members: Member[]; max: number; maxBytes: number }
   | { type: 'refused'; text: string }
   | { type: 'edit'; n: number; ops: DeltaOp[] }
@@ -57,6 +59,7 @@ export interface LiveApp {
   assets: AssetStore;
   partials: PartialStore;
   name(): string;
+  person(): string;
   workspace(): Workspace;
   /** Remplace l'état affiché par celui du salon. */
   show(ws: Workspace): void;
@@ -89,9 +92,10 @@ export function parsePresence(v: unknown): Presence {
     ? { in: a.in, id: a.id as string, tick: Math.max(0, a.tick as number), y: Math.max(0, Math.min(200, a.y as number)) } as Place : null;
   return { at, clips: Array.isArray(o.clips) ? o.clips.filter(id).slice(0, 50) : [], doing: DOINGS.has(o.doing as string) ? o.doing as Doing : 'idle', on: id(o.on) ? o.on : null };
 }
+const personId = (v: unknown): string => (typeof v === 'string' && ID_PATTERN.test(v) ? v : '');
 function parseMembers(v: unknown): Member[] {
   if (!Array.isArray(v)) return [];
-  return v.slice(0, 32).flatMap((x: Record<string, unknown> | null) => (x && typeof x.id === 'string' ? [{ id: x.id.slice(0, 64), name: cleanText(x.name, 40) || 'Invité', color: Number(x.color) % PEOPLE.length || 0, host: x.host === true }] : []));
+  return v.slice(0, 32).flatMap((x: Record<string, unknown> | null) => (x && typeof x.id === 'string' ? [{ id: x.id.slice(0, 64), person: personId(x.person), name: cleanText(x.name, 40) || 'Invité', color: Number(x.color) % PEOPLE.length || 0, host: x.host === true }] : []));
 }
 const parseState = (v: unknown): Workspace => { const w = v as Record<string, unknown> | null; return { project: parseProject(w?.project), annotations: parseAnnotations(w?.annotations) }; };
 /** Poids des médias réellement utilisés par des clips. */
@@ -105,6 +109,7 @@ export function songBytes(ws: Workspace): number {
 /** Une connexion ouverte. Les longs messages sont coupés en trames ; l'ordre est conservé. */
 class Peer {
   name = 'Invité';
+  person = '';
   color = 0;
   joined = false;
   heard = Date.now();
@@ -383,7 +388,7 @@ export class LiveRoom {
       onClose: () => this.gone(peer),
     });
     this.peers.set(id, peer);
-    if (this.phase !== 'host') peer.post({ type: 'join', v: LIVE_VERSION, name: this.app.name() });
+    if (this.phase !== 'host') peer.post({ type: 'join', v: LIVE_VERSION, name: this.app.name(), person: this.app.person() });
   }
 
   private gone(peer: Peer): void {
@@ -444,7 +449,7 @@ export class LiveRoom {
 
   private roster(): void {
     const guests = [...this.peers.values()].filter((p) => p.joined);
-    this.members = [{ id: this.me, name: this.app.name(), color: this.color, host: true }, ...guests.map((p) => ({ id: p.id, name: p.name, color: p.color, host: false }))];
+    this.members = [{ id: this.me, person: this.app.person(), name: this.app.name(), color: this.color, host: true }, ...guests.map((p) => ({ id: p.id, person: p.person, name: p.name, color: p.color, host: false }))];
     for (const p of guests) p.post({ type: 'members', members: this.members });
     this.app.onChange();
   }
@@ -494,6 +499,7 @@ export class LiveRoom {
       if (m.v !== LIVE_VERSION) { peer.post({ type: 'refused', text: 'Version différente de FreeBand. Rechargez les deux pages.' }); this.drop(peer.id); return; }
       this.flush();
       peer.name = cleanText(m.name, 40) || 'Invité';
+      peer.person = personId(m.person);
       const taken = new Set([this.color, ...[...this.peers.values()].filter((p) => p.joined).map((p) => p.color)]);
       peer.color = Math.max(0, PEOPLE.findIndex((_, i) => !taken.has(i)));
       peer.joined = true;

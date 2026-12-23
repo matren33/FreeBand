@@ -29,12 +29,22 @@ export interface Project {
   cover?: string;
   /** Paroles et notes libres, en texte simple. */
   lyrics?: string;
+  /** Personnes qui ont modifié la musique. Chacun n'écrit que sa propre fiche : pas de conflit entre membres. */
+  people?: Person[];
   tempo: Tempo;
   loop: LoopRegion;
   tracks: Track[];
   master: Master;
   /** Table des médias référencés, indexée par empreinte SHA-256 du fichier. */
   assets: Record<Sha256, AssetMeta>;
+}
+
+export interface Person {
+  /** Propre à un navigateur, tiré au hasard : ce n'est pas un compte. */
+  id: Id;
+  name: string;
+  /** Pistes modifiées par cette personne, triées. */
+  tracks: Id[];
 }
 
 export interface Tempo {
@@ -80,7 +90,14 @@ export interface Instrument {
   params: Record<string, number>;
 }
 
-export type EffectType = 'eq' | 'compressor' | 'reverb' | 'delay' | 'saturation';
+export type EffectType =
+  | 'eq' | 'eq3' | 'graphicEq' | 'filter' | 'autoFilter' | 'exciter'
+  | 'compressor' | 'opto' | 'multiband' | 'maximizer' | 'gate' | 'deesser' | 'transient'
+  | 'autoTune' | 'pitch' | 'octaver' | 'doubler'
+  | 'saturation' | 'distortion' | 'amp' | 'bitcrusher' | 'ringMod'
+  | 'chorus' | 'flanger' | 'phaser' | 'tremolo' | 'vibrato' | 'rotary'
+  | 'delay' | 'pingPong' | 'tapeEcho' | 'reverb' | 'space' | 'shimmer'
+  | 'stereo' | 'autoPan' | 'utility';
 
 export interface Effect {
   id: Id;

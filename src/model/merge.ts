@@ -227,6 +227,13 @@ export function mergeProjects(base: Project | null, ours: Project, theirs: Proje
   if (cover) project.cover = cover; else delete project.cover;
   const lyrics = mergeLyrics(b?.lyrics ?? '', ours.lyrics ?? '', theirs.lyrics ?? '', report);
   if (lyrics) project.lyrics = lyrics; else delete project.lyrics;
+  // Personne ne disparaît de la liste : les fiches s'additionnent.
+  const people = byId([...(theirs.people ?? []), ...(ours.people ?? [])]);
+  for (const t of theirs.people ?? []) {
+    const o = people.get(t.id)!, b0 = b?.people?.find((x) => x.id === t.id);
+    people.set(t.id, { id: t.id, name: field(b0?.name, o.name, t.name, () => undefined), tracks: [...new Set([...o.tracks, ...t.tracks])].sort() });
+  }
+  if (people.size) project.people = [...people.values()].slice(0, LIMITS.people); else delete project.people;
   const routing = repairRouting(project);
   project = routing.project;
   for (const id of routing.repaired) report({ kind: 'routing', path: `tracks.${id}.output`, message: 'bus de destination absent ou en boucle : piste renvoyée au master' });

@@ -1,14 +1,11 @@
-import { useRef } from 'preact/hooks';
 import * as cmd from '../model/commands';
-import { createEffect } from '../model/factory';
-import { EFFECT_LABELS, EFFECT_SPECS, INSTRUMENT_LABELS, INSTRUMENT_SPECS, PAN_SPEC, VOLUME_SPEC } from '../model/params';
-import { BUILTIN_PRESETS, chainToPresetJson, parsePreset, presetToChain } from '../model/presets';
-import type { AudioClip, Clip, Effect, EffectType, Project, Track } from '../model/schema';
+import { EFFECT_LABELS, INSTRUMENT_LABELS, INSTRUMENT_SPECS, PAN_SPEC, VOLUME_SPEC } from '../model/params';
+import type { AudioClip, Clip, Effect, Project, Track } from '../model/schema';
 import { formatPosition } from '../model/time';
-import { parseJson } from '../model/validate';
 import { studio } from '../state/studio';
 import { askRemoveTrack } from './confirm';
 import { Field, formatPan, IconButton, Param, useStudio } from './controls';
+import { EffectArt } from './EffectArt';
 import { OutputSelect } from './Mixer';
 import { SoundSelect } from './PlayPanel';
 import { SWATCHES, TAPE, tape } from './theme';
@@ -22,10 +19,11 @@ export function TrackPanel() {
   if (!track) return (
     <>
       <div class="panel-head"><h2>Master</h2></div>
-      <EffectChain owner="master" name="Master" effects={project.master.effects} />
+      <EffectChain owner="master" effects={project.master.effects} />
     </>
   );
   const set = (p: Partial<Track>, key = '') => studio.edit((q) => cmd.updateTrack(q, track.id, p), key);
+  const by = (project.people ?? []).filter((x) => x.tracks.includes(track.id)).map((x) => x.name);
   return (
     <>
       <div class="panel-head">
@@ -41,10 +39,11 @@ export function TrackPanel() {
         </div>
         <Param spec={VOLUME_SPEC} value={track.volumeDb} onChange={(v) => set({ volumeDb: Math.round(v * 10) / 10 }, `vol-${track.id}`)} />
         <Param spec={PAN_SPEC} value={track.pan} format={formatPan} onChange={(v) => set({ pan: Math.round(v * 100) / 100 }, `pan-${track.id}`)} />
+        {by.length > 0 && <div class="param"><span>Travail de</span><b>{by.join(', ')}</b></div>}
         <label class="param"><span>Sortie</span><OutputSelect project={project} track={track} /></label>
       </section>
       {track.instrument && <InstrumentSection track={track} />}
-      <EffectChain owner={track.id} name={track.name} effects={track.effects} />
+      <EffectChain owner={track.id} effects={track.effects} />
     </>
   );
 }
@@ -101,55 +100,15 @@ function InstrumentSection({ track }: { track: Track }) {
   );
 }
 
-function EffectChain({ owner, name, effects }: { owner: string; name: string; effects: Effect[] }) {
-  const file = useRef<HTMLInputElement>(null);
-  const sorted = cmd.sortedEffects(effects);
-  const set = (next: Effect[], key = '') => studio.edit((p) => cmd.setEffects(p, owner, next), key);
-  const patch = (fx: Effect, p: Partial<Effect>, key = '') => set(effects.map((e) => (e.id === fx.id ? { ...e, ...p } : e)), key);
-  const swap = (i: number, j: number) => {
-    const a = sorted[i], b = sorted[j];
-    if (a && b) set(effects.map((e) => (e.id === a.id ? { ...e, order: b.order } : e.id === b.id ? { ...e, order: a.order } : e)));
-  };
-  const load = async (f: File | undefined) => {
-    if (!f) return;
-    try { set(presetToChain(parsePreset(parseJson(await f.text())))); } catch (e) { studio.notify('error', e instanceof Error ? e.message : String(e)); }
-  };
-  const save = () => {
-    const url = URL.createObjectURL(new Blob([chainToPresetJson(name, effects)], { type: 'application/json' }));
-    Object.assign(document.createElement('a'), { href: url, download: `${name}.preset.json` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  };
+function EffectChain({ owner, effects }: { owner: string; effects: Effect[] }) {
+  const toggle = (fx: Effect) => studio.edit((p) => cmd.setEffects(p, owner, effects.map((e) => (e.id === fx.id ? { ...e, enabled: !e.enabled } : e))));
   return (
     <section>
       <h3>Effets</h3>
-      {!sorted.length && <p class="meta">Aucun effet. Ajoutez-en un, ou chargez un preset.</p>}
-      {sorted.map((fx, i) => (
-        <div class={`effect${fx.enabled ? '' : ' off'}`} key={fx.id}>
-          <div class="effect-head">
-            <IconButton icon="power" label={fx.enabled ? 'Contourner' : 'Activer'} active={fx.enabled} onClick={() => patch(fx, { enabled: !fx.enabled })} />
-            <h4>{EFFECT_LABELS[fx.type]}</h4>
-            <IconButton icon="up" label="Avancer dans la chaîne" disabled={i === 0} onClick={() => swap(i, i - 1)} />
-            <IconButton icon="down" label="Reculer dans la chaîne" disabled={i === sorted.length - 1} onClick={() => swap(i, i + 1)} />
-            <IconButton icon="close" label="Retirer l'effet" onClick={() => set(effects.filter((e) => e.id !== fx.id))} />
-          </div>
-          {fx.enabled && Object.entries(EFFECT_SPECS[fx.type]).map(([k, spec]) => (
-            <Param key={k} spec={spec} value={fx.params[k] ?? spec.default} onChange={(v) => patch(fx, { params: { ...fx.params, [k]: Math.round(v * 1e4) / 1e4 } }, `fx-${fx.id}-${k}`)} />
-          ))}
-        </div>
+      {cmd.sortedEffects(effects).map((fx) => (
+        <div class="fx-line" key={fx.id}><button type="button" class="switch" role="switch" aria-checked={fx.enabled} aria-label={`${EFFECT_LABELS[fx.type]} actif`} onClick={() => toggle(fx)} /><EffectArt type={fx.type} />{EFFECT_LABELS[fx.type]}</div>
       ))}
-      <div class="row">
-        <select aria-label="Ajouter un effet" value="" onChange={(e) => { const type = e.currentTarget.value as EffectType; e.currentTarget.value = ''; if (type) set([...effects, createEffect(type, cmd.nextOrder(effects))]); }}>
-          <option value="">Ajouter un effet</option>
-          {Object.entries(EFFECT_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-        <select aria-label="Charger un preset" value="" onChange={(e) => { const i = e.currentTarget.value; e.currentTarget.value = ''; if (i === 'file') file.current?.click(); else if (i) set(presetToChain(BUILTIN_PRESETS[Number(i)]!)); }}>
-          <option value="">Preset</option>
-          {BUILTIN_PRESETS.map((p, i) => <option key={p.name} value={String(i)}>{p.name}</option>)}
-          <option value="file">Fichier JSON</option>
-        </select>
-        <button type="button" disabled={!effects.length} onClick={save}>Garder</button>
-        <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { void load(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
-      </div>
+      <button type="button" onClick={() => studio.patch({ bottom: 'effects', ...(matchMedia('(max-width: 900px)').matches ? { side: null } : {}) })}>{effects.length ? 'Régler les effets' : 'Ajouter des effets'}</button>
     </section>
   );
 }

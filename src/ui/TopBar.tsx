@@ -47,7 +47,7 @@ export function MenuButton({ openDialog }: { openDialog: OpenDialog }) {
   const s = useStudio((x) => x);
   const expanded = useMenuOpen();
   const panel = (id: Exclude<SidePanel, null>, label: string, count = 0) => ({ label, checked: s.side === id, ...(count ? { hint: String(count) } : {}), run: () => studio.patch({ side: s.side === id ? null : id }) });
-  const bottom = (id: 'mixer', label: string) => ({ label, checked: s.bottom === id, run: () => studio.patch({ bottom: s.bottom === id ? null : id }) });
+  const bottom = (id: 'mixer' | 'effects', label: string, hint = '') => ({ label, ...(hint ? { hint } : {}), checked: s.bottom === id, run: () => studio.patch({ bottom: s.bottom === id ? null : id }) });
   const open = Object.values(s.ws.annotations).filter((a) => !a.resolved).length;
 
   const waiting = s.conflicts.length + s.drafts.length;
@@ -59,7 +59,7 @@ export function MenuButton({ openDialog }: { openDialog: OpenDialog }) {
       null,
       { label: s.ws.project.cover ? 'Changer l\'image du projet…' : 'Ajouter une image au projet…', run: () => pickCover(s.ws.project.id) },
       { label: 'Importer un son…', run: () => pickSounds(null, studio.engine.position()) },
-      { label: 'Importer une archive…', run: pickArchive },
+      { label: 'Importer un projet…', run: pickArchive },
     ] },
     { label: 'Édition', items: [
       { label: 'Annuler', hint: 'Ctrl+Z', disabled: !s.canUndo, run: () => studio.undo() },
@@ -73,7 +73,8 @@ export function MenuButton({ openDialog }: { openDialog: OpenDialog }) {
     ] },
     { label: 'Pistes', items: newTrackItems() },
     { label: 'Affichage', items: [
-      panel('track', 'Piste et effets'),
+      panel('track', 'Réglages de la piste'),
+      bottom('effects', 'Effets', 'E'),
       panel('lyrics', 'Paroles et notes'),
       bottom('mixer', 'Mixage'),
       { label: 'Instrument à jouer', hint: 'I', checked: s.bottom === 'play', run: () => studio.togglePlayPanel() },
@@ -111,6 +112,7 @@ export function TopBar({ openDialog }: { openDialog: OpenDialog }) {
         <IconButton icon={s.playing ? 'stop' : 'play'} label={s.playing ? 'Arrêter (Espace)' : 'Lire (Espace)'} active={s.playing} onClick={() => void studio.togglePlay()} />
         <button type="button" class="icon record" aria-pressed={s.recording} aria-label="Enregistrer (R)" title="Enregistrer sur la piste choisie (R)" disabled={!!s.preview} onClick={() => void studio.toggleRecord()}><span /></button>
         <IconButton icon="piano" label="Jouer un instrument (I)" active={s.bottom === 'play'} onClick={() => studio.togglePlayPanel()} />
+        <IconButton icon="fx" label="Effets (E)" active={s.bottom === 'effects'} onClick={() => studio.patch({ bottom: s.bottom === 'effects' ? null : 'effects' })} />
         <IconButton icon="loop" label="Boucle (L)" active={project.loop.enabled} onClick={() => studio.edit((p) => ({ ...p, loop: { ...p.loop, enabled: !p.loop.enabled } }))} />
         <IconButton icon="metronome" label="Métronome (C)" active={s.metronome} onClick={() => studio.setMetronome(!s.metronome)} />
         <Position />
@@ -119,7 +121,8 @@ export function TopBar({ openDialog }: { openDialog: OpenDialog }) {
         <IconButton icon="redo" label="Rétablir (Ctrl+Maj+Z)" disabled={!s.canRedo} onClick={() => studio.redo()} />
       </div>
       <div class="group end">
-      <Members onClick={() => studio.patch({ side: s.side === 'p2p' ? null : 'p2p' })} />
+      {s.room ? <Members onClick={() => studio.patch({ side: s.side === 'p2p' ? null : 'p2p' })} />
+        : <IconButton icon="people" label="Participants et salon en direct" active={s.side === 'p2p'} onClick={() => studio.patch({ side: s.side === 'p2p' ? null : 'p2p' })} />}
       <IconButton icon="page" label="Paroles et notes" active={s.side === 'lyrics'} onClick={() => studio.patch({ side: s.side === 'lyrics' ? null : 'lyrics' })} />
       <MenuButton openDialog={openDialog} />
       </div>

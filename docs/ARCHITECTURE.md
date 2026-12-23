@@ -23,6 +23,7 @@ Trois couches, avec des dépendances dans un seul sens. Le modèle ne connaît n
 ```
 public/worklets/
   limiter.js          limiteur à anticipation (AudioWorklet, direct et hors ligne)
+  effects.js          porte, dé-esseur, bitcrusher, transitoires, hauteur, justesse
   recorder.js         capture PCM datée à l'échantillon
   ticker.js           réveil du planificateur (Worker)
 src/model/
@@ -31,6 +32,7 @@ src/model/
   validate.ts         liste blanche appliquée à toute donnée externe
   canonical.ts        sérialisation déterministe
   merge.ts            fusion à trois voies par entité
+  people.ts           participants : qui a modifié quelles pistes
   delta.ts            différence et application entre deux états
   commands.ts         opérations d'édition pures
   sounds.ts           sons prêts à jouer (piano, guitare, basse…)
@@ -39,12 +41,12 @@ src/audio/
   engine.ts           transport, boucle, métronome, jeu en direct
   scheduler.ts        notes, clips, fondus et automation dans une fenêtre de temps
   graph.ts            pistes, bus, master
-  effects.ts          EQ, compresseur, réverbération, délai, saturation
+  effects.ts          les 37 effets, par nœuds standard ou par effects.js
   instruments.ts      synthé, clavier FM, corde pincée, batterie
   pluck.ts            modèle de corde de Karplus-Strong
   recorder.ts         micro et ligne
   render.ts           rendu hors ligne, pistes séparées
-  wav.ts  ogg.ts      encodeurs
+  wav.ts  ogg.ts  mp3.ts  m4a.ts   encodeurs
 src/gitlab/
   provider.ts         contrat RepositoryProvider
   api.ts              implémentation GitLab REST v4

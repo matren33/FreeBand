@@ -4,6 +4,7 @@ import { Arrange } from './Arrange';
 import { CommentsPanel } from './CommentsPanel';
 import { IconButton, useStudio } from './controls';
 import { ConfirmDialog, ExportDialog, SettingsDialog } from './Dialogs';
+import { EffectsPanel } from './EffectsPanel';
 import { GitLabPanel } from './GitLabPanel';
 import { Home } from './Home';
 import { LyricsPanel } from './LyricsPanel';
@@ -49,6 +50,7 @@ export function App() {
       <ContextMenu />
       <ConfirmDialog />
       <CompareDialog />
+      {dialog === 'export' && <ExportDialog onClose={close} />}
       {dialog === 'settings' && <SettingsDialog onClose={close} />}
     </div>
     <Welcome />
@@ -71,6 +73,7 @@ export function App() {
         ))}
         <Arrange />
         {s.bottom === 'mixer' && <Mixer />}
+        {s.bottom === 'effects' && <EffectsPanel />}
         {s.bottom === 'play' && <PlayPanel />}
         {s.bottom === 'piano' && s.openClip && <PianoRoll clipId={s.openClip} />}
         {phone && <ClipBar />}
@@ -118,7 +121,7 @@ function shortcuts(e: KeyboardEvent): void {
     ? { z: () => (e.shiftKey ? studio.redo() : studio.undo()), y: () => studio.redo(), d: () => studio.duplicateSelection(), c: () => studio.copySelection(), v: () => studio.paste(), s: () => void studio.save() }
     : {
       ' ': () => void studio.togglePlay(), r: () => void studio.toggleRecord(), s: () => studio.splitSelection(), l: () => studio.edit((p) => ({ ...p, loop: { ...loop, enabled: !loop.enabled } })),
-      c: () => studio.setMetronome(!studio.state.metronome), i: () => studio.togglePlayPanel(), home: () => studio.seek(0), delete: () => studio.deleteSelection(), backspace: () => studio.deleteSelection(),
+      c: () => studio.setMetronome(!studio.state.metronome), i: () => studio.togglePlayPanel(), e: () => studio.patch({ bottom: studio.state.bottom === 'effects' ? null : 'effects' }), home: () => studio.seek(0), delete: () => studio.deleteSelection(), backspace: () => studio.deleteSelection(),
     };
   if (e.altKey || !Object.hasOwn(actions, key)) return;
   // Espace sur un bouton reste une activation du bouton.

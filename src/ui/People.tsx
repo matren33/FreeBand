@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { COMMENTS_KEY, type Choice } from '../model/compare';
+import { tracksOf } from '../model/people';
 import type { Project } from '../model/schema';
 import { PEOPLE, type Doing, type Member, type Place, type Presence } from '../p2p/live';
 import { studio } from '../state/studio';
@@ -45,6 +46,27 @@ export function Cursors({ place, toXY }: { place: Place['in']; toXY: (at: Place)
       </div>
     );
   })}</>;
+}
+
+/** Tous ceux qui ont modifié la musique, connectés ou non, avec les pistes qu'ils ont touchées. */
+export function Participants() {
+  const project = useStudio((s) => s.ws.project), room = useStudio((s) => s.room), self = useStudio((s) => s.settings.person);
+  const people = project.people ?? [];
+  return (
+    <section class="participants">
+      <h3>Ont participé à cette musique</h3>
+      {people.length ? <ul class="people">{people.map((p, i) => {
+        const live = room?.members.find((m) => m.person === p.id), me = p.id === self;
+        const tracks = tracksOf(p, project).map((t) => t.name);
+        return (
+          <li key={p.id}>
+            <span class={`dot${room && !live ? ' away' : ''}`} style={{ background: personColor(live ?? { color: i }) }}>{[...p.name][0]?.toUpperCase()}</span>
+            <span><b>{live?.name ?? p.name}</b>{me && ' (vous)'}{live && !me && <span class="online"> en ligne</span>}<br /><span class="meta">{tracks.length ? tracks.join(', ') : 'Aucune piste modifiée'}</span></span>
+          </li>
+        );
+      })}</ul> : <p class="meta">Personne pour l'instant. Chaque personne qui modifie la musique s'ajoute ici, avec ses pistes.</p>}
+    </section>
+  );
 }
 
 /** Initiales des membres, dans la barre du haut. */

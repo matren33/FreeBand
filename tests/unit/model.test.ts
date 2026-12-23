@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalStringify } from '../../src/model/canonical';
-import { addClip, moveClip, resolveTake, splitClip, trimClip, updateClip, updateTrack, valueAt } from '../../src/model/commands';
+import { addClip, moveClip, resolveTake, setLyrics, splitClip, trimClip, updateClip, updateTrack, valueAt } from '../../src/model/commands';
 import { applyDelta, diffWorkspace } from '../../src/model/delta';
 import { createDemoProject } from '../../src/model/factory';
 import { workspaceHash } from '../../src/model/hash';
 import { mergeProjects, mergeWorkspaces } from '../../src/model/merge';
-import { BUILTIN_PRESETS, chainToPresetJson, parsePreset, presetToChain } from '../../src/model/presets';
+import { EFFECT_GROUPS, EFFECT_SPECS } from '../../src/model/params';
+import { addPresets, BUILTIN_PRESETS, chainToPresetJson, parsePreset, parsePresets, presetOf, presetsToJson, presetToChain } from '../../src/model/presets';
+import { credit } from '../../src/model/people';
 import { audibleTracks, wouldCycle } from '../../src/model/routing';
-import type { Annotation, AudioClip, MidiClip, Project } from '../../src/model/schema';
+import type { Annotation, AudioClip, MidiClip, Project, Workspace } from '../../src/model/schema';
 import { cleanText, parseAnnotation, parseJson, parsePointer, parseProject } from '../../src/model/validate';
 import { asset, audioClip, clone, midiClip, sample, SHA_A, SHA_B, track, workspace } from './helpers';
 
@@ -60,6 +62,35 @@ describe('image du projet', () => {
     const both = mergeProjects(base, a, b);
     expect(both.project.cover).toBe(A);
     expect(both.conflicts.map((c) => c.path)).toEqual(['project.cover']);
+  });
+});
+
+describe('participants', () => {
+  const lea = { id: 'per_lea', name: 'Léa' }, sam = { id: 'per_sam', name: 'Sam' };
+  const edit = (ws: Workspace, f: (p: Project) => Project): Workspace => ({ ...ws, project: f(ws.project) });
+  it('inscrit qui modifie, avec ses pistes, et ignore l\'écoute', () => {
+    const ws = workspace();
+    const [one, two] = ws.project.tracks.map((t) => t.id) as [string, string];
+    const listen = edit(ws, (p) => ({ ...updateTrack(p, one, { solo: true }), loop: { ...p.loop, enabled: true } }));
+    expect(credit(ws, listen, lea)).toBe(listen);
+    const a = credit(ws, edit(ws, (p) => updateTrack(p, one, { volumeDb: -3 })), lea);
+    expect(a.project.people).toEqual([{ ...lea, tracks: [one] }]);
+    const b = credit(a, edit(a, (p) => updateTrack(p, two, { pan: 0.5 })), lea);
+    expect(b.project.people).toEqual([{ ...lea, tracks: [one, two].sort() }]);
+    const c = credit(b, edit(b, (p) => setLyrics(p, 'Refrain')), sam);
+    expect(c.project.people).toEqual([...b.project.people!, { ...sam, tracks: [] }]);
+    // Déjà inscrite : la musique ne change pas une seconde fois.
+    const again = edit(c, (p) => updateTrack(p, one, { volumeDb: -4 }));
+    expect(credit(c, again, lea)).toBe(again);
+  });
+  it('additionne les fiches à la fusion et écarte les fiches abîmées', () => {
+    const ws = workspace(), of = (people: unknown) => parseProject({ ...ws.project, people });
+    const a = of([{ ...lea, tracks: ['t2'] }]), b = of([{ ...lea, tracks: ['t1'] }, { ...sam, tracks: [] }]);
+    const people = (p: Project) => [...p.people!].sort((x, y) => (x.id < y.id ? -1 : 1));
+    expect(people(mergeProjects(ws.project, a, b).project)).toEqual([{ ...lea, tracks: ['t1', 't2'] }, { ...sam, tracks: [] }]);
+    expect(people(mergeProjects(ws.project, b, a).project)).toEqual(people(mergeProjects(ws.project, a, b).project));
+    expect(of([null, 3, { id: '__proto__' }, { id: 'per_x', name: 'A\u202eB', tracks: 'non' }]).people).toEqual([{ id: 'per_x', name: 'AB', tracks: [] }]);
+    expect(of('non').people).toBeUndefined();
   });
 });
 
@@ -239,6 +270,24 @@ describe('édition', () => {
     const p = sample();
     p.tracks = [track('a', 'audio', { output: 'bus', solo: true }), track('b', 'audio'), track('bus', 'bus')];
     expect([...audibleTracks(p)].sort()).toEqual(['a', 'bus']);
+  });
+  it('range chaque effet une seule fois dans le catalogue', () => {
+    const listed = EFFECT_GROUPS.flatMap(([, list]) => list.map(([type]) => type));
+    expect([...listed].sort()).toEqual(Object.keys(EFFECT_SPECS).sort());
+  });
+  it('les presets fournis ne citent que des réglages existants, dans leurs bornes', () => {
+    for (const p of BUILTIN_PRESETS) for (const e of p.effects) for (const [k, v] of Object.entries(e.params)) {
+      const s = EFFECT_SPECS[e.type]?.[k];
+      expect(s && v >= s.min && v <= s.max, `${p.name} ${e.type}.${k}`).toBe(true);
+    }
+  });
+  it('relit une liste de presets, remplace par nom et refuse le reste', () => {
+    const [a, b] = BUILTIN_PRESETS, mine = presetOf('Moi', presetToChain(a!).map((e, i) => ({ ...e, enabled: i > 0 })));
+    const back = parsePresets(JSON.parse(presetsToJson([mine, b!])));
+    expect(back.map((p) => p.name)).toEqual(['Moi', b!.name]);
+    expect(presetToChain(back[0]!).map((e) => e.enabled)).toEqual([false, true, true]);
+    expect(addPresets(back, [{ ...mine, effects: [] }]).find((p) => p.name === 'Moi')!.effects).toEqual([]);
+    expect(() => parsePresets({ schema: 'autre' })).toThrow();
   });
   it('relit un preset exporté', () => {
     const chain = presetToChain(BUILTIN_PRESETS[0]!);

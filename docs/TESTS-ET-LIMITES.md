@@ -2,7 +2,7 @@
 
 ## Tests automatiques
 
-`npm test` : 89 tests, sans navigateur.
+`npm test` : 101 tests, sans navigateur.
 
 | Domaine | Vérifié |
 | --- | --- |
@@ -15,7 +15,7 @@
 | Salon | Convergence de trois personnes qui modifient en même temps, sons relayés, limites, curseurs, changement d'hôte, deux hôtes, hôte isolé, raccord au retour |
 | Copies | Taille bornée par musique, sons communs comptés une fois |
 
-`npm run test:e2e` : 45 essais dans Edge, sur la version de production servie dans un sous-dossier. Écran « Mes projets », image d'un projet (recadrage, archive, fichier refusé), effacement. Paroles. Lecture et boucle, montage à la souris, dépôt de fichiers audio, menus, instruments joués à l'écran et au clavier, prise sans MIDI, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, nom demandé à la première visite, écran de chargement, balises de l'aperçu de lien, commentaire hostile, liaison WebRTC entre deux profils, écran de 390 px. Un salon de trois personnes, avec un relais MQTT local : création, code, modifications croisées, curseurs, son partagé, coupure, copie, comparaison, départ de l'hôte, rechargement, lien.
+`npm run test:e2e` : 54 essais dans Edge, sur la version de production servie dans un sous-dossier. Écran « Mes projets », image d'un projet (recadrage, archive, fichier refusé), effacement, export et réimport. Paroles. Chacun des 37 effets rendu seul, rack, presets. MP3 et M4A relus. Lecture et boucle, montage à la souris, dépôt de fichiers audio, menus, instruments joués à l'écran et au clavier, prise sans MIDI, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, nom demandé à la première visite, écran de chargement, balises de l'aperçu de lien, commentaire hostile, liaison WebRTC entre deux profils, écran de 390 px. Un salon de trois personnes, avec un relais MQTT local : création, code, modifications croisées, liste des participants, curseurs, son partagé, coupure, copie, comparaison, départ de l'hôte, rechargement, lien.
 
 Essayé une fois avec les vrais relais publics, deux navigateurs sur la même machine : salon créé en 0,9 s, rejoint en 1,4 s.
 
@@ -57,6 +57,8 @@ Ces points n'ont pas été essayés avec un vrai compte ou un vrai appareil.
 - Rien n'est stocké en ligne : un salon n'existe que tant qu'une personne y est.
 - L'hôte envoie chaque son à tous. Avec six personnes et une connexion lente, un gros fichier prend du temps.
 - Si deux personnes changent le même réglage au même instant, la dernière reçue par l'hôte gagne.
+- La liste des participants repose sur le nom que chacun se donne : ce n'est pas une preuve d'identité. La même personne sur deux navigateurs y figure deux fois.
+- Tous les membres d'un salon doivent avoir la même version de FreeBand : sinon, un message demande de recharger la page.
 - Le salon synchronise le projet, pas le son en direct : on n'entend pas les autres jouer.
 - Sans serveur TURN, la connexion échoue derrière un NAT symétrique ou un pare-feu qui bloque UDP. Un serveur TURN se loue ou s'installe, puis s'ajoute dans les réglages.
 - Chaque pair voit l'adresse IP de l'autre.
@@ -84,6 +86,9 @@ Limites propres à FreeBand :
 - Safari n'annonce pas toujours la latence de sortie. La correction manuelle est alors nécessaire.
 - Les médias décodés occupent environ 23 Mo par minute stéréo à 48 kHz. Un téléphone peut fermer l'onglet au-delà de quelques dizaines de minutes de son.
 - Le compresseur est celui du navigateur : il ajoute un gain automatique et environ 6 ms de retard, non compensé entre les pistes.
+- Correction de justesse, hauteur, octaveur et doubleur retardent le son de 6 à 30 ms, non compensés. Ils suivent une voix ou un instrument qui joue une note à la fois ; un accord sort moins net.
+- Un MP3 commence par environ 25 ms de silence, propre au format. Pour une boucle, exportez en WAV, OGG ou M4A.
+- L'export M4A demande un encodeur AAC, fourni par Edge et Chrome sous Windows et macOS. Sinon, un message propose le MP3.
 - Deux navigateurs différents ne donnent pas un rendu identique au bit près. Deux exports dans le même navigateur ne diffèrent que par l'arrondi, sous -120 dBFS.
 - L'export OGG exige WebCodecs avec Opus. Sinon, exportez en WAV.
 - L'édition d'un clip pendant la lecture relance sa piste, avec une courte coupure.
@@ -91,6 +96,6 @@ Limites propres à FreeBand :
 
 ### Stockage local
 
-- Le navigateur peut effacer les données d'un site peu utilisé, surtout Safari après sept jours sans visite. Synchronisez ou exportez une archive.
+- Le navigateur peut effacer les données d'un site peu utilisé, surtout Safari après sept jours sans visite. Synchronisez ou exportez le projet.
 - La page n'a pas de service worker : il faut le réseau pour l'ouvrir, pas pour travailler ensuite.
 - Deux onglets sur le même projet s'écrasent : un avis s'affiche, et le dernier enregistré gagne.

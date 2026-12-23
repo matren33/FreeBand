@@ -35,4 +35,6 @@ export function sweepVoices(ctx: BaseAudioContext, now: number): void {
   retired.set(ctx, list.filter((v) => { if (v.at + 0.1 > now) return true; v.cleanup(); return false; }));
 }
 
+export const toPcm16 = (x: Float32Array): Int16Array => Int16Array.from(x, (v) => Math.round(Math.max(-1, Math.min(1, v)) * 32767));
+
 export const workletUrl = (name: string): string => `${import.meta.env.BASE_URL}worklets/${name}.js`;

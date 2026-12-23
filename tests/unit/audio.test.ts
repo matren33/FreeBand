@@ -5,6 +5,7 @@ import { muxOggOpus, oggCrc, opusHead } from '../../src/audio/ogg';
 import { fadeGain, notesInRange, tickAt, timeAt } from '../../src/audio/scheduler';
 import { encodeWav } from '../../src/audio/wav';
 import { LimiterCore } from '../../public/worklets/limiter.js';
+import { CrushCore, DeEsserCore, GateCore, nearestNote, PitchCore, PitchDetector, TransientCore, TuneCore } from '../../public/worklets/effects.js';
 import { audioClip, midiClip } from './helpers';
 
 describe('WAV', () => {
@@ -21,6 +22,65 @@ describe('WAV', () => {
   it('est déterministe, même avec du dither', () => {
     const x = Float32Array.from({ length: 999 }, (_, i) => Math.sin(i / 9) * 0.3);
     expect(encodeWav([x], 48000, 'pcm16')).toEqual(encodeWav([x], 48000, 'pcm16'));
+  });
+});
+
+describe('effets calculés', () => {
+  const RATE = 48000;
+  const sine = (hz: number, seconds = 1, level = 0.5) => Float32Array.from({ length: RATE * seconds }, (_, i) => Math.sin((2 * Math.PI * hz * i) / RATE) * level);
+  /** Par blocs de 128, comme dans le navigateur. */
+  const run = (core: { process: (...a: never[]) => void }, x: Float32Array, p: Record<string, number>) => {
+    const l = new Float32Array(x.length), r = new Float32Array(x.length);
+    for (let i = 0; i + 128 <= x.length; i += 128) (core.process as (...a: unknown[]) => void)(x.subarray(i, i + 128), x.subarray(i, i + 128), l.subarray(i, i + 128), r.subarray(i, i + 128), 128, p);
+    expect(l.every(Number.isFinite)).toBe(true);
+    return l;
+  };
+  /** Fréquence par les passages à zéro, sur la seconde moitié. */
+  const pitch = (x: Float32Array) => { const y = x.subarray(x.length / 2, x.length - 256); let n = 0, first = -1, last = 0; for (let i = 1; i < y.length; i++) if (y[i - 1]! < 0 && y[i]! >= 0) { if (first < 0) first = i; else n++; last = i; } return (n * RATE) / (last - first); };
+  const cents = (a: number, b: number) => 1200 * Math.log2(a / b);
+  const peak = (x: Float32Array, from = 0) => x.subarray(from).reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+
+  it('mesure la hauteur d\'une voix de 80 à 900 Hz', () => {
+    for (const hz of [80, 147, 220, 440, 880]) {
+      const d = new PitchDetector(RATE);
+      for (const v of sine(hz, 0.3)) d.push(v);
+      expect(Math.abs(cents(RATE / d.period, hz)), `${hz} Hz`).toBeLessThan(6);
+    }
+    const quiet = new PitchDetector(RATE);
+    for (let i = 0; i < 9600; i++) quiet.push(0);
+    expect(quiet.period).toBe(0);
+  });
+  it('transpose juste, sans creux de niveau', () => {
+    for (const semitones of [-12, -5, 3, 7, 12]) {
+      const y = run(new PitchCore(RATE), sine(220), { semitones, cents: 0 });
+      expect(Math.abs(cents(pitch(y), 220 * 2 ** (semitones / 12))), `${semitones}`).toBeLessThan(8);
+      for (let i = RATE / 2; i + 2400 < y.length; i += 1200) expect(peak(y.slice(i, i + 1200))).toBeGreaterThan(0.42);
+      expect(peak(y)).toBeLessThan(0.56);
+    }
+  });
+  it('corrige une note fausse vers la gamme', () => {
+    expect([nearestNote(60.4, 0, 0), nearestNote(61.2, 0, 1), nearestNote(66, 9, 2)]).toEqual([60, 62, 65]);
+    // La plus 40 centièmes : revient au la.
+    const y = run(new TuneCore(RATE), sine(440 * 2 ** (0.4 / 12)), { key: 0, scale: 1, amount: 1, speed: 0.01 });
+    expect(Math.abs(cents(pitch(y), 440))).toBeLessThan(8);
+  });
+  it('la porte laisse passer le fort et coupe le faible', () => {
+    const p = { threshold: -30, range: -80, attack: 0.001, hold: 0.01, release: 0.02 };
+    expect(peak(run(new GateCore(RATE), sine(300, 1, 0.5), p), RATE / 2)).toBeCloseTo(0.5, 2);
+    expect(peak(run(new GateCore(RATE), sine(300, 1, 0.01), p), RATE / 2)).toBeLessThan(1e-4);
+  });
+  it('le dé-esseur baisse les aigus seulement', () => {
+    const p = { frequency: 5000, threshold: -30, range: 12 };
+    expect(peak(run(new DeEsserCore(RATE), sine(200), p), RATE / 2)).toBeGreaterThan(0.47);
+    expect(peak(run(new DeEsserCore(RATE), sine(9000), p), RATE / 2)).toBeLessThan(0.3);
+  });
+  it('réduit la résolution au nombre de bits demandé', () => {
+    expect(new Set(run(new CrushCore(RATE), sine(100), { bits: 2, rate: 48000 })).size).toBeLessThanOrEqual(5);
+  });
+  it('renforce l\'attaque sans toucher un son tenu', () => {
+    const p = { attack: 12, sustain: 0 }, y = run(new TransientCore(RATE), sine(1000), p);
+    expect(peak(y.slice(0, 1500))).toBeGreaterThan(0.8);
+    expect(peak(y, RATE / 2)).toBeLessThan(0.56);
   });
 });
 

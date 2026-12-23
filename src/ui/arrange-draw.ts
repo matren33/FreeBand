@@ -10,7 +10,7 @@ import { C, FONT, INK, tape } from './theme';
 export const RULER_H = 44;
 /** Bande supérieure de la règle : la boucle. */
 export const LOOP_H = 14;
-export const ROW_H = 68;
+export const ROW_H = 78;
 export const LANE_H = 76;
 const NAME_H = 15;
 

@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import type { WavFormat } from '../audio/wav';
+import { EXPORT_FORMATS, type ExportFormat } from '../audio/formats';
 import { parseRelays } from '../p2p/mqtt';
 import { parseIceServers } from '../p2p/webrtc';
 import { studio } from '../state/studio';
@@ -9,22 +9,24 @@ import { Dialog, useStudio } from './controls';
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
   const loop = useStudio((s) => (s.preview?.workspace.project ?? s.ws.project).loop);
-  const [format, setFormat] = useState<WavFormat | 'ogg'>('pcm24'), [normalize, setNormalize] = useState(true), [loopOnly, setLoopOnly] = useState(false), [stems, setStems] = useState(false);
+  const name = useStudio((s) => (s.preview?.workspace.project ?? s.ws.project).name);
+  const [format, setFormat] = useState<ExportFormat>('mp3'), [normalize, setNormalize] = useState(true), [loopOnly, setLoopOnly] = useState(false), [stems, setStems] = useState(false);
   return (
-    <Dialog title="Exporter" onClose={onClose}>
+    <Dialog title={`Exporter « ${name} »`} onClose={onClose}>
       <form class="stack" onSubmit={(e) => { e.preventDefault(); onClose(); void studio.exportMix({ format, normalizeDb: normalize ? -1 : null, loopOnly, stems }); }}>
-        <label class="stack">Format<select value={format} onChange={(e) => setFormat(e.currentTarget.value as WavFormat | 'ogg')}>
-          <option value="pcm24">WAV 24 bits</option><option value="pcm16">WAV 16 bits</option><option value="float32">WAV 32 bits flottants</option><option value="ogg">OGG Opus 192 kbit/s</option>
+        <label class="stack">Format<select value={format} onChange={(e) => setFormat(e.currentTarget.value as ExportFormat)}>
+          {EXPORT_FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select></label>
+        <p class="meta">{EXPORT_FORMATS.find((f) => f.id === format)!.hint}</p>
         <label class="check"><input type="checkbox" checked={stems} onChange={(e) => setStems(e.currentTarget.checked)} />Une piste par fichier, sans traitement master</label>
         <label class="check"><input type="checkbox" checked={normalize} disabled={stems} onChange={(e) => setNormalize(e.currentTarget.checked)} />Normaliser la crête à -1 dBFS</label>
         <label class="check"><input type="checkbox" checked={loopOnly} disabled={loop.end <= loop.start} onChange={(e) => setLoopOnly(e.currentTarget.checked)} />Seulement la zone de boucle</label>
         <button type="submit" class="primary">Exporter l'audio</button>
       </form>
       <div class="stack">
-        <h3>Archive du projet</h3>
-        <p class="meta">Un fichier zip avec project.json, assets/ et annotations/, identique au dépôt Git.</p>
-        <button type="button" onClick={() => { onClose(); void studio.exportArchive(); }}>Exporter l'archive</button>
+        <h3>Projet FreeBand</h3>
+        <p class="meta">Toutes les pistes et tous les réglages en un fichier, à rouvrir avec « Importer ».</p>
+        <button type="button" onClick={() => { onClose(); void studio.exportArchive(); }}>Exporter le projet</button>
       </div>
     </Dialog>
   );

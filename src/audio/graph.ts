@@ -8,7 +8,7 @@ import { dbToGain, workletUrl } from './util';
 const LIMITER_LOOKAHEAD = 0.005;
 export const limiterLatencyFrames = (sampleRate: number): number => Math.max(2, Math.round(sampleRate * LIMITER_LOOKAHEAD)) - 1;
 
-export const loadGraphWorklets = (ctx: BaseAudioContext): Promise<void> => ctx.audioWorklet.addModule(workletUrl('limiter'));
+export const loadGraphWorklets = async (ctx: BaseAudioContext): Promise<void> => { await Promise.all(['limiter', 'effects'].map((name) => ctx.audioWorklet.addModule(workletUrl(name)))); };
 
 interface Chain { signature: string; nodes: EffectNode[] }
 

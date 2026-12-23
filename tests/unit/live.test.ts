@@ -174,7 +174,7 @@ async function person(hub: Hub, name: string, ws: Workspace, o: { max?: number; 
     drop() { cuts.splice(0).forEach((c) => c()); },
   };
   me.room = new LiveRoom(secrets, box, {
-    assets: store, partials: new MemoryPartials(), name: () => name, workspace: () => me.ws, show: (w) => { me.ws = w; },
+    assets: store, partials: new MemoryPartials(), name: () => name, person: () => `per_${name}`, workspace: () => me.ws, show: (w) => { me.ws = w; },
     // Même règle que le studio : local inchangé depuis la base, on prend le salon ; sinon, fusion.
     reconcile: o.reconcile ?? (async (room) => (!me.base || (await same({ ws: me.ws }, { ws: me.base })) ? room() : resolveWorkspaces(me.base, me.ws, room(), {}).workspace)), backup: async (r) => { backups.push(r); }, persist: (w) => { me.base = w; },
     onChange: () => undefined, onPresence: () => undefined, onProgress: () => undefined, onAsset: () => undefined, onNotice: (_, t) => { notices.push(t); },
