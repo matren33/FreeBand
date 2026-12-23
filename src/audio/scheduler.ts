@@ -4,7 +4,7 @@ import { clipEnd, ticksToSeconds } from '../model/time';
 import type { ParamTarget } from './effects';
 import type { MixGraph } from './graph';
 import { startVoice, type Voice } from './instruments';
-import { dbToGain, onVoiceEnd } from './util';
+import { dbToGain, onVoiceEnd, retireVoice } from './util';
 
 /** Portion continue de lecture. Une boucle crée un nouveau segment à chaque tour. */
 export interface Segment {
@@ -129,7 +129,9 @@ export class Scheduler {
     for (const x of corners.sort((a, b) => a - b)) if (x > position + ramp) g.linearRampToValueAtTime(at(x), when + x - position);
 
     source.start(when, clip.offsetSec + position, remaining);
-    onVoiceEnd(this.ctx, source, () => { source.disconnect(); env.disconnect(); });
+    const cleanup = () => { source.disconnect(); env.disconnect(); };
+    onVoiceEnd(this.ctx, source, cleanup);
+    retireVoice(this.ctx, when + remaining, cleanup);
     this.keep(trackId, {
       release: () => undefined,
       kill: (t) => {

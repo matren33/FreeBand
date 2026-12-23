@@ -5,6 +5,7 @@ import type { Project, Track } from '../model/schema';
 import { setOutput } from '../model/commands';
 import { studio } from '../state/studio';
 import { formatPan, formatParam, fromUnit, IconButton, Meter, toUnit, useStudio } from './controls';
+import { TrackIcon } from './icons';
 import { openMenu, trackMenu } from './menu';
 import { tape } from './theme';
 
@@ -40,7 +41,7 @@ export function Mixer() {
           const automated = t.automation.some((l) => l.id === 'volume' && l.enabled);
           return (
             <div class={`strip${t.id === selected ? ' active' : ''}`} key={t.id} onPointerDown={() => studio.patch({ track: t.id })} onContextMenu={(e) => openMenu(e, trackMenu(t))}>
-              <div class="strip-name"><span class="tape" style={{ background: tape(t.color) }} />{t.name}</div>
+              <div class="strip-name"><span class="tape" style={{ background: tape(t.color) }} /><TrackIcon track={t} color={tape(t.color)} />{t.name}</div>
               <OutputSelect project={project} track={t} />
               <label class="pan"><input type="range" min="-1" max="1" step="0.01" value={t.pan} aria-label={`Panoramique ${t.name}`} aria-valuetext={formatPan(t.pan)}
                 onInput={(e) => set({ pan: Number(e.currentTarget.value) }, `pan-${t.id}`)} onDblClick={() => set({ pan: PAN_SPEC.default })} /><output>{formatPan(t.pan)}</output></label>

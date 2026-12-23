@@ -65,7 +65,9 @@ export function App() {
         {s.side === 'p2p' && <PeerPanel />}
       </aside>}
       {(s.busy || s.notice) && <div class={`toast${s.notice?.kind === 'error' ? ' error' : ''}`} role={s.notice?.kind === 'error' ? 'alert' : 'status'}>
-        <p>{s.busy ?? s.notice!.text}</p>{!s.busy && <IconButton icon="close" label="Fermer le message" onClick={() => studio.dismiss()} />}
+        <p>{s.busy ?? s.notice!.text}</p>
+        {s.busy && s.progress !== null && <><progress max={1} value={s.progress} aria-label={s.busy} /><span class="percent" aria-hidden="true">{Math.floor(s.progress * 100)} %</span></>}
+        {!s.busy && <IconButton icon="close" label="Fermer le message" onClick={() => studio.dismiss()} />}
       </div>}
       <ContextMenu />
       <ConfirmDialog />

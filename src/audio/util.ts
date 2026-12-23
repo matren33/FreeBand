@@ -20,4 +20,19 @@ export function onVoiceEnd(ctx: BaseAudioContext, source: AudioScheduledSourceNo
   if (ctx instanceof AudioContext) source.onended = cleanup;
 }
 
+const retired = new WeakMap<BaseAudioContext, { at: number; cleanup: () => void }[]>();
+/** Hors ligne : note l'instant où une voix sera muette. `sweepVoices` la débranche à un temps fixe du rendu, donc toujours le même. */
+export function retireVoice(ctx: BaseAudioContext, at: number, cleanup: () => void): void {
+  if (ctx instanceof AudioContext) return;
+  let list = retired.get(ctx);
+  if (!list) retired.set(ctx, (list = []));
+  list.push({ at, cleanup });
+}
+export function sweepVoices(ctx: BaseAudioContext, now: number): void {
+  const list = retired.get(ctx);
+  if (!list) return;
+  // Un dixième de seconde de marge : les filtres finissent de résonner.
+  retired.set(ctx, list.filter((v) => { if (v.at + 0.1 > now) return true; v.cleanup(); return false; }));
+}
+
 export const workletUrl = (name: string): string => `${import.meta.env.BASE_URL}worklets/${name}.js`;

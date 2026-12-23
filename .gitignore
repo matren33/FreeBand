@@ -5,3 +5,6 @@ dist/
 *.log
 .taste-skill/
 tests/e2e/out/
+
+# Rendus audio des exemples : lourds, et refaits depuis l'archive.
+exemples/*.wav

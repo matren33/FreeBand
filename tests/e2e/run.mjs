@@ -152,6 +152,22 @@ step('exporte un WAV juste : durée, plafond, reproductible', async () => {
   assert.ok(Math.abs((one.length - 44) / 6 / 48000 - expected) < 0.01);
 });
 
+step('montre l\'avancée du rendu, piste par piste, jusqu\'au bout', async () => {
+  const r = await a.evaluate(async () => {
+    const seen = [], bars = new Set();
+    const watch = new MutationObserver(() => { const b = document.querySelector('.toast progress'); if (b) bars.add(b.value); });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    const off = studio.store.subscribe(() => { if (studio.state.progress !== null) seen.push(studio.state.progress); });
+    await studio.exportMix({ format: 'pcm16', normalizeDb: null, loopOnly: true, stems: true });
+    off(); watch.disconnect();
+    return { seen, bars: bars.size, after: studio.state.progress };
+  });
+  assert.ok(r.seen.length > 10 && r.bars > 3, `${r.seen.length} étapes, ${r.bars} affichées`);
+  assert.ok(r.seen.every((x, i) => !i || x >= r.seen[i - 1]), 'la barre recule');
+  assert.equal(r.seen.at(-1), 1);
+  assert.equal(r.after, null);
+});
+
 step('exporte un Ogg Opus relisible, à la bonne longueur', async () => {
   await viaMenu(a, 'Exporter…');
   await a.selectOption('dialog select', 'ogg');
@@ -388,6 +404,8 @@ group('instruments', (step, open) => {
 let a;
 const track = (name) => a.evaluate((n) => studio.project.tracks.find((t) => t.name === n), name);
 const level = async (ms = 250) => a.evaluate(async (ms) => { let m = 0; const end = performance.now() + ms; while (performance.now() < end) { m = Math.max(m, studio.engine.level('master')); await new Promise((r) => setTimeout(r, 15)); } return m; }, ms);
+/** À lancer avant le geste : une corde s'éteint en un tiers de seconde, et une mesure lancée après pourrait la manquer. */
+const heard = (min) => a.evaluate(async (min) => { const t0 = performance.now(); while (performance.now() - t0 < 8000) { if (studio.engine.level('master') > min) return Math.round(performance.now() - t0); await new Promise((r) => setTimeout(r, 10)); } return null; }, min);
 
 step('range les panneaux dans un seul menu, à la souris et au clavier', async () => {
   a = await open();
@@ -418,8 +436,9 @@ step('joue du clavier à l\'écran et avec l\'ordinateur', async () => {
   await a.waitForFunction(() => studio.engine.ctx?.state === 'running');
   assert.ok(await level(100) < 0.001);
   const b = await key.boundingBox();
+  const piano = heard(0.02);
   await a.mouse.move(b.x + b.width / 2, b.y + b.height - 12); await a.mouse.down();
-  assert.ok(await level() > 0.02);
+  assert.notEqual(await piano, null, 'le clavier ne sonne pas');
   assert.deepEqual(await a.evaluate(() => [...studio.keysDown.get().pitches]), [60]);
   // Glisser vers la touche voisine change de note.
   await a.mouse.move(b.x + b.width * 1.5, b.y + b.height - 12, { steps: 3 });
@@ -442,11 +461,12 @@ step('gratte la guitare et frappe la batterie', async () => {
   const s = await a.locator('.surface').boundingBox();
   assert.equal(await a.locator('.string').count(), 6);
   await a.waitForTimeout(600);
+  const guitar = heard(0.05);
   await a.mouse.move(s.x + 90, s.y + s.height - 6); await a.mouse.down();
   await a.mouse.move(s.x + 90, s.y + 6, { steps: 24 });
   assert.equal(await a.evaluate(() => studio.keysDown.get().pitches.size), 6);
   assert.equal(await a.locator('.fret[style*="background"]').count(), 6);
-  assert.ok(await level(1200) > 0.05);
+  assert.notEqual(await guitar, null, 'la guitare ne sonne pas');
   await a.screenshot({ path: join(out, '8-guitare.png') });
   await a.mouse.up();
   await a.selectOption('.play select', 'Basse électrique');
@@ -454,8 +474,9 @@ step('gratte la guitare et frappe la batterie', async () => {
   await a.click('.header .name:has-text("Batterie")');
   assert.equal(await a.locator('.pad').count(), 12);
   await a.waitForTimeout(700);
+  const drum = heard(0.05);
   await a.locator('.pad').first().click();
-  assert.ok(await level(1200) > 0.05);
+  assert.notEqual(await drum, null, 'la batterie ne sonne pas');
   await a.screenshot({ path: join(out, '9-batterie.png') });
 });
 

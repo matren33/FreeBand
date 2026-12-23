@@ -1,6 +1,6 @@
 import type { Instrument } from '../model/schema';
 import { pluckSamples } from './pluck';
-import { onVoiceEnd, seededRandom } from './util';
+import { onVoiceEnd, retireVoice, seededRandom } from './util';
 
 /** Une voix en cours. `release` suit l'enveloppe ; `kill` coupe en 5 ms (arrêt du transport). */
 export interface Voice {
@@ -57,8 +57,9 @@ function envelope(param: AudioParam, when: number, peak: number, a: number, d: n
 }
 
 function voice(ctx: BaseAudioContext, env: ReturnType<typeof envelope>, sources: AudioScheduledSourceNode[], nodes: AudioNode[]): Voice {
-  onVoiceEnd(ctx, sources[0]!, () => nodes.forEach((n) => n.disconnect()));
-  const stop = (t: number) => sources.forEach((s) => s.stop(t));
+  const cleanup = () => nodes.forEach((n) => n.disconnect());
+  onVoiceEnd(ctx, sources[0]!, cleanup);
+  const stop = (t: number) => { sources.forEach((s) => s.stop(t)); retireVoice(ctx, t, cleanup); };
   return { release: (at) => stop(env.release(at)), kill: (at) => stop(env.kill(at)) };
 }
 
@@ -181,6 +182,7 @@ function drums(ctx: BaseAudioContext, out: AudioNode, p: Record<string, number>,
 
   const end = when + length + 0.02;
   sources.forEach((s) => s.stop(end));
+  retireVoice(ctx, end, () => nodes.forEach((x) => x.disconnect()));
   let left = sources.length;
   sources.forEach((s) => onVoiceEnd(ctx, s, () => { if (--left === 0) nodes.forEach((x) => x.disconnect()); }));
   return {

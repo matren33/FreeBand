@@ -125,7 +125,8 @@ export function ContextMenu() {
     el.focus({ preventScroll: true });
   }, [open]);
 
-  useEffect(() => {
+  // Avant l'affichage : un clic qui suit aussitôt l'ouverture doit déjà fermer le menu.
+  useLayoutEffect(() => {
     if (!open) return;
     const outside = (e: Event) => {
       if (root.current?.contains(e.target as Node) || open.anchor?.contains(e.target as Node)) return;

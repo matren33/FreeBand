@@ -10,6 +10,7 @@ import { useSelect } from '../state/store';
 import { drawArrange, laneY, LANE_H, LANE_PAD, layoutRows, LOOP_H, ROW_H, RULER_H, type Row } from './arrange-draw';
 import { formatParam, fromUnit, IconButton, Meter, useFrame, useStudio } from './controls';
 import { askRemoveTrack } from './confirm';
+import { TrackIcon } from './icons';
 import { newTrackItems, openMenu, pickSounds, trackMenu, type MenuContent } from './menu';
 import { Cursors, personColor } from './People';
 import { tape } from './theme';
@@ -384,9 +385,9 @@ export function Arrange() {
             </div>
             {rows.map((r) => <Header key={r.track.id} row={r} active={r.track.id === track} />)}
             <div class="add-track">
-              <button type="button" onClick={() => studio.addTrack('audio')}>+ Audio</button>
-              <button type="button" onClick={() => studio.addTrack('instrument')}>+ Instrument</button>
-              <button type="button" onClick={() => studio.addTrack('bus')}>+ Bus</button>
+              <button type="button" onClick={() => studio.addTrack('audio')}><TrackIcon track={{ kind: 'audio' }} />Audio</button>
+              <button type="button" onClick={() => studio.addTrack('instrument')}><TrackIcon track={{ kind: 'instrument' }} />Instrument</button>
+              <button type="button" onClick={() => studio.addTrack('bus')}><TrackIcon track={{ kind: 'bus' }} />Bus</button>
               <button type="button" class="wide" title="Importer des fichiers audio sur de nouvelles pistes, à la tête de lecture" onClick={() => pickSounds(null, studio.engine.position())}>Importer un son</button>
             </div>
           </div>
@@ -417,6 +418,7 @@ function Header({ row, active }: { row: Row; active: boolean }) {
     <div class={`header${active ? ' active' : ''}`} style={{ height: `${row.h}px` }} onPointerDown={() => studio.patch({ track: t.id })} onContextMenu={(e) => openMenu(e, trackMenu(t))}>
       <span class="tape" style={{ background: tape(t.color) }} />
       <div class="header-main">
+        <TrackIcon track={t} color={tape(t.color)} />
         <button type="button" class="name" onClick={() => studio.patch({ track: t.id, side: 'track' })}>{t.name}</button>
         <div class="header-buttons">
           <button type="button" class="toggle" aria-pressed={t.mute} aria-label={`Couper ${t.name}`} title="Couper (mute)" onClick={() => set({ mute: !t.mute })}>M</button>

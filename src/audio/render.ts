@@ -1,8 +1,9 @@
 import type { Id, Project, Sha256 } from '../model/schema';
-import { projectEnd, ticksToSeconds } from '../model/time';
+import { audibleTracks } from '../model/routing';
+import { projectEnd, secondsToTicks, ticksToSeconds } from '../model/time';
 import { limiterLatencyFrames, loadGraphWorklets, MixGraph } from './graph';
 import { Scheduler } from './scheduler';
-import { dbToGain } from './util';
+import { dbToGain, sweepVoices } from './util';
 
 export interface RenderOptions {
   sampleRate?: number;
@@ -12,13 +13,18 @@ export interface RenderOptions {
   toTick?: number;
   /** Crête visée en dBFS. `null` : pas de normalisation. */
   normalizeDb?: number | null;
+  /** Part déjà calculée, de 0 à 1. */
+  onProgress?: (done: number) => void;
 }
+
+/** Pas du rendu, et avance de la programmation sur le son, en secondes. */
+const STEP = 0.5, AHEAD = 0.25;
 
 export interface RenderResult { channels: Float32Array[]; sampleRate: number; peak: number }
 
 /** Rendu hors ligne : même graphe et même planificateur que la lecture en direct. */
 export async function renderMix(project: Project, buffer: (sha: Sha256) => AudioBuffer | undefined, options: RenderOptions = {}): Promise<RenderResult> {
-  const { sampleRate = 48000, tailSec = 3, fromTick = 0, normalizeDb = null } = options;
+  const { sampleRate = 48000, tailSec = 3, fromTick = 0, normalizeDb = null, onProgress } = options;
   const toTick = options.toTick ?? projectEnd(project);
   const seconds = ticksToSeconds(toTick - fromTick, project.tempo.bpm) + tailSec;
   if (toTick <= fromTick) throw new Error('Rien à exporter : le projet est vide.');
@@ -30,10 +36,29 @@ export async function renderMix(project: Project, buffer: (sha: Sha256) => Audio
   const ctx = new OfflineAudioContext(2, frames + latency, sampleRate);
   await loadGraphWorklets(ctx);
   const graph = new MixGraph(ctx, ctx.destination, false);
-  graph.sync(project);
+  // Une piste muette garde sa place dans le routage, mais ses notes et ses effets ne sont pas calculés.
+  const audible = audibleTracks(project);
+  const played: Project = { ...project, tracks: project.tracks.map((t) => (audible.has(t.id) ? t : { ...t, clips: [], effects: [], automation: [] })) };
+  graph.sync(played);
   const scheduler = new Scheduler(ctx, graph, buffer);
-  scheduler.schedule(project, { time: 0, tick: fromTick, endTick: Infinity, bpm: project.tempo.bpm, scheduledTo: fromTick }, fromTick, toTick, true);
-  const rendered = await ctx.startRendering();
+  const segment = { time: 0, tick: fromTick, endTick: Infinity, bpm: project.tempo.bpm, scheduledTo: fromTick };
+  const next = (to: number) => {
+    const end = Math.min(toTick, to);
+    scheduler.schedule(played, segment, segment.scheduledTo, end, segment.scheduledTo === fromTick);
+    segment.scheduledTo = Math.max(segment.scheduledTo, end);
+  };
+  if (typeof ctx.suspend === 'function') {
+    // Par fenêtres, comme en direct : mille notes créées d'avance seraient toutes calculées du début à la fin du morceau.
+    const tickAfter = (seconds: number) => fromTick + Math.round(secondsToTicks(seconds, project.tempo.bpm));
+    next(tickAfter(STEP + AHEAD));
+    for (let t = STEP; t < seconds; t += STEP) {
+      void ctx.suspend(t).then(() => { onProgress?.(t / seconds); sweepVoices(ctx, t); next(tickAfter(t + STEP + AHEAD)); return ctx.resume(); });
+    }
+  } else next(toTick);
+  // Firefox ne sait pas suspendre un rendu : son avancée se lit sur l'horloge.
+  const poll = onProgress && typeof ctx.suspend !== 'function' ? setInterval(() => onProgress(Math.min(1, ctx.currentTime / seconds)), 200) : undefined;
+  const rendered = await ctx.startRendering().finally(() => clearInterval(poll));
+  onProgress?.(1);
 
   // Le retard du limiteur est retiré : le premier temps tombe sur l'échantillon 0.
   const channels = [0, 1].map((c) => rendered.getChannelData(c).slice(latency));

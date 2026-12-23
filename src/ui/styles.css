@@ -96,14 +96,17 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .header { position: relative; border-bottom: 1px solid var(--line); }
 .header.active { background: var(--raised); }
 .header .tape { position: absolute; inset: 0 auto 0 0; width: 4px; }
-.header-main { height: 68px; padding: 8px 8px 0 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-content: start; align-items: center; }
-.header .name { background: none; padding: 0; border: 0; text-align: left; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.header-main { height: 68px; padding: 5px 8px 0 16px; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 1px 10px; align-content: start; align-items: center; }
+.track-icon { flex: none; }
+.header .track-icon { grid-row: 1 / 3; }
+.header .name { min-height: 24px; background: none; padding: 0; border: 0; text-align: left; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .header-buttons { display: flex; gap: 2px; align-items: center; }
-.header .meter { grid-column: 1 / -1; }
+.header .meter { grid-column: 1 / -1; margin-top: 2px; }
 .rec-label { position: absolute; right: 8px; top: 48px; color: var(--danger); font-size: 11px; }
 .lane-head { padding: 14px 8px 0 16px; }
 .add-track { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 8px 10px 16px; }
-.add-track button { padding: 0 8px; font-size: 12px; }
+.add-track button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; font-size: 12px; }
+.add-track .track-icon { width: 16px; height: 16px; }
 .add-track .wide { flex: 1 1 100%; }
 .drop-row, .drop-line, .drop-label { position: absolute; pointer-events: none; }
 .drop-row { left: 0; right: 0; background: rgb(255 255 255 / .16); }
@@ -160,6 +163,7 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .strip.active { background: var(--raised); }
 .strip.master { margin-left: auto; width: 124px; }
 .strip-name { position: relative; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+.strip-name .track-icon { width: 16px; height: 16px; margin-right: 5px; vertical-align: -3px; }
 .strip-name .tape { display: block; height: 4px; margin: -8px -8px 6px; }
 .strip select { font-size: 12px; padding: 2px 4px; min-height: 24px; flex: none; }
 .pan { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px; font-size: 11px; color: var(--soft); flex: none; }
@@ -238,6 +242,10 @@ dialog.wide { width: min(860px, calc(100vw - 32px)); }
 .segments button[aria-pressed=true] { background: var(--text); color: #111; font-weight: 600; }
 
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 12px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 6px; background: #3a3a3a; box-shadow: 0 6px 24px rgb(0 0 0 / .5); overflow-wrap: anywhere; }
+.toast progress ~ .percent, .toast p:has(+ progress) { white-space: nowrap; }
+.toast p:has(+ progress) { overflow: hidden; text-overflow: ellipsis; }
+.toast progress { width: 200px; flex: 0 1 auto; min-width: 80px; }
+.toast .percent { min-width: 40px; text-align: right; color: var(--soft); }
 .toast.error { background: var(--danger-ground); color: #ffd9d4; }
 dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); overflow-y: auto; padding: 20px; border: 1px solid var(--control); border-radius: 6px; background: var(--panel); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / .6); }
@@ -257,7 +265,9 @@ dialog .list { margin-top: 14px; }
   .topbar .group { flex-wrap: wrap; }
   aside { position: fixed; inset: 0; z-index: 5; border: 0; }
   .aside-close { display: flex; justify-content: flex-end; margin-bottom: -12px; }
-  .header-main { grid-template-columns: minmax(0, 1fr); padding-top: 4px; gap: 2px; }
+  .header-main { grid-template-columns: 18px minmax(0, 1fr); padding-top: 4px; gap: 2px 6px; }
+  .header .track-icon { grid-row: 1; width: 18px; height: 18px; }
+  .header-buttons { grid-column: 1 / -1; }
   .add-track { flex-direction: column; }
   .bottom-head .meta { display: none; }
   .bottom-head h2 { flex: 1; }

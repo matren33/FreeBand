@@ -84,6 +84,8 @@ export interface State {
   midi: string[] | null;
   notice: { kind: 'info' | 'error'; text: string } | null;
   busy: string | null;
+  /** Avancée de l'action en cours, de 0 à 1. `null` : durée inconnue. */
+  progress: number | null;
   conflicts: Conflict[];
   settings: Settings;
   user: RemoteUser | null;
@@ -161,7 +163,7 @@ export class Studio {
       ready: false, welcome: false, opening: false, ws: { project: createProject(), annotations: {} }, preview: null, drafts: [], canUndo: false, canRedo: false,
       track: null, clips: new Set(), openClip: null, bottom: null, side: 'track', lanes: {}, snap: 16, pxPerBeat: 28,
       playing: false, recording: false, metronome: false, cursor: 0, inputLevel: 0, saved: 'saved', assets: {}, midi: null,
-      notice: null, busy: null, conflicts: [], settings: DEFAULTS, user: null, vault: false, link: null, shared: null,
+      notice: null, busy: null, progress: null, conflicts: [], settings: DEFAULTS, user: null, vault: false, link: null, shared: null,
       peers: [], room: null, rejoin: null, compare: null, transfer: null,
     });
   }
@@ -237,7 +239,7 @@ export class Studio {
   async run<T>(busy: string, action: () => Promise<T>): Promise<T | undefined> {
     if (this.state.busy) return undefined;
     this.set({ busy, notice: null });
-    try { return await action(); } catch (e) { this.notify('error', message(e)); return undefined; } finally { this.set({ busy: null }); }
+    try { return await action(); } catch (e) { this.notify('error', message(e)); return undefined; } finally { this.set({ busy: null, progress: null }); }
   }
   patch(p: Partial<Pick<State, 'track' | 'clips' | 'openClip' | 'bottom' | 'side' | 'lanes' | 'snap' | 'pxPerBeat' | 'conflicts' | 'shared'>>): void { this.set(p); }
 
@@ -702,8 +704,9 @@ export class Studio {
         : [{ name: safeFileName(p.name), project: p, normalize: o.normalizeDb }];
       if (!jobs.length) throw new Error('Rien à exporter : aucune piste ne contient de clip.');
       for (const [i, job] of jobs.entries()) {
-        this.set({ busy: jobs.length > 1 ? `Rendu ${i + 1} sur ${jobs.length}` : 'Rendu' });
-        const r = await renderMix(job.project, (sha) => this.buffers.get(sha), { ...range, normalizeDb: job.normalize });
+        this.set({ progress: i / jobs.length, busy: jobs.length > 1 ? `Rendu ${i + 1} sur ${jobs.length}` : 'Rendu' });
+        const r = await renderMix(job.project, (sha) => this.buffers.get(sha), { ...range, normalizeDb: job.normalize, onProgress: (x) => this.set({ progress: (i + x) / jobs.length }) });
+        this.set({ busy: 'Encodage du fichier' });
         const bytes = o.format === 'ogg' ? await encodeOgg(r.channels) : encodeWav(r.channels, r.sampleRate, o.format);
         download(bytes, `${job.name}.${o.format === 'ogg' ? 'ogg' : 'wav'}`, o.format === 'ogg' ? 'audio/ogg' : 'audio/wav');
       }
@@ -859,15 +862,17 @@ export class Studio {
       const p = this.state.ws.project;
       if (stems) {
         const used = new Set<string>();
-        for (const t of cmd.sortedTracks(p).filter((x) => x.clips.length)) {
+        const tracks = cmd.sortedTracks(p).filter((x) => x.clips.length);
+        for (const [i, t] of tracks.entries()) {
           this.set({ busy: `Rendu de ${t.name}` });
-          const r = await renderMix(stemProject(p, t.id), (sha) => this.buffers.get(sha));
+          const r = await renderMix(stemProject(p, t.id), (sha) => this.buffers.get(sha), { onProgress: (x) => this.set({ progress: (i + x) / tracks.length }) });
           let name = safeFileName(t.name);
           while (used.has(name)) name += '-2';
           used.add(name);
           files.push({ name: `${name}.wav`, bytes: encodeWav(r.channels, r.sampleRate, 'pcm24') });
         }
       }
+      this.set({ progress: null, busy: 'Création de la version' });
       await this.syncService().release(this.needLink(), { tag, description, files });
       this.notify('info', `Version ${tag} créée.`);
     });
