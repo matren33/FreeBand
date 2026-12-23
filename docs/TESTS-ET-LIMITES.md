@@ -1,0 +1,85 @@
+# Tests et limites
+
+## Tests automatiques
+
+`npm test` : 57 tests, sans navigateur.
+
+| Domaine | Vérifié |
+| --- | --- |
+| Format | Sérialisation indépendante de l'ordre, aller-retour stable, une ligne par note |
+| Validation | Clés inconnues, `__proto__`, extensions, caractères invisibles, chemins de pointeur |
+| Fusion | Changements indépendants, prises en conflit, notes, suppressions, boucles de bus, convergence de deux pairs |
+| Audio | En-tête WAV, CRC et pages Ogg, plafond du limiteur, notes programmées une seule fois |
+| GitLab | Envoi, clone, éditions concurrentes, Merge Request réécrite, média altéré, jeton bloqué, PKCE (RFC 7636) |
+| P2P | Transfert, delta, reprise après coupure, corruption, contenu non proposé |
+
+`npm run test:e2e` : 13 essais dans Edge, sur la version de production servie dans un sous-dossier. Lecture et boucle, montage à la souris, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, commentaire hostile, liaison WebRTC entre deux profils, salon entre onglets, écran de 390 px.
+
+Essayé une fois à la main dans Firefox 162 : démarrage, lecture, export WAV. Lecture anonyme de l'API de GitLab.com : réponse reçue, sans blocage CORS ni CSP.
+
+## À vérifier à la main
+
+Ces points n'ont pas été essayés avec un vrai compte ou un vrai appareil.
+
+| Essai | Attendu |
+| --- | --- |
+| Créer un dépôt, synchroniser, ouvrir sur un second appareil | Même projet, médias présents |
+| Média de plus de 2 Mo | Pointeur dans Git, fichier dans le registre de paquets |
+| Deux personnes modifient, puis synchronisent | La seconde récupère, fusionne, puis envoie |
+| Fork, Merge Request, « Fusionner la musique » | Branche `backup/…` créée, Merge Request sans conflit |
+| Connexion OAuth, puis attente de plus de deux heures | Jeton renouvelé sans nouvelle connexion |
+| Salon par le dépôt GitLab, sur deux réseaux différents | Connexion en moins de 15 s |
+| Réseau d'entreprise ou 4G | Message clair, puis connexion avec un serveur TURN |
+| Couper le réseau pendant un transfert de 50 Mo, reconnecter | Le transfert reprend |
+| Enregistrer un clic en jouant le métronome au casque | Écart inférieur à 10 ms après réglage |
+| Clavier MIDI branché puis débranché pendant une prise | Aucune note bloquée |
+| Safari sur iPhone et Chrome sur Android | Lecture, enregistrement, export WAV |
+
+### Régler la latence
+
+1. Créez un projet, activez le métronome, branchez un casque et approchez-le du micro.
+2. Enregistrez quatre mesures.
+3. Zoomez : mesurez l'écart entre un clic enregistré et la grille.
+4. Entrez cet écart dans Réglages, Correction de latence. Positif si la prise est en retard.
+
+## Limites connues
+
+### P2P
+
+- Sans serveur TURN, la connexion échoue derrière un NAT symétrique ou un pare-feu qui bloque UDP. Un serveur TURN se loue ou s'installe, puis s'ajoute dans les réglages.
+- Chaque pair voit l'adresse IP de l'autre.
+- Les deux pages doivent rester ouvertes. Un téléphone qui met l'onglet en veille coupe la liaison.
+- Les pairs forment un maillage complet : prévu pour deux à cinq personnes.
+- Un média est chargé entier en mémoire. Limite : 512 Mo.
+
+### GitLab
+
+Chiffres de la documentation de GitLab.com en décembre 2026 :
+
+- 10 Gio par projet gratuit, LFS compris.
+- 300 Mo par requête de commit. Au-delà de 20 Mo, trois requêtes par 30 secondes. FreeBand envoie des lots de 14 Mo.
+- 5 Go par fichier dans le registre de paquets. Une instance privée peut fixer une autre valeur.
+
+Limites propres à FreeBand :
+
+- Le registre de paquets doit être actif sur le projet, avec un rôle Developer au minimum.
+- Un pointeur créé dans un fork vise le registre de ce fork. Si le fork est supprimé après la fusion, le média lourd disparaît. Gardez le fork, ou réglez la limite pour garder ces médias dans Git.
+- Les médias inutilisés ne sont jamais retirés du dépôt : une autre branche peut en avoir besoin.
+- La réécriture d'une branche ne vérifie pas une écriture faite dans la dernière seconde. La branche `backup/…` contient l'état lu.
+
+### Audio
+
+- Sur mobile, la latence de sortie dépasse souvent 40 ms, et bien plus en Bluetooth. Enregistrez avec un casque filaire, et sans retour direct.
+- Safari n'annonce pas toujours la latence de sortie. La correction manuelle est alors nécessaire.
+- Les médias décodés occupent environ 23 Mo par minute stéréo à 48 kHz. Un téléphone peut fermer l'onglet au-delà de quelques dizaines de minutes de son.
+- Le compresseur est celui du navigateur : il ajoute un gain automatique et environ 6 ms de retard, non compensé entre les pistes.
+- Deux navigateurs différents ne donnent pas un rendu identique au bit près. Deux exports dans le même navigateur ne diffèrent que par l'arrondi, sous -120 dBFS.
+- L'export OGG exige WebCodecs avec Opus. Sinon, exportez en WAV.
+- L'édition d'un clip pendant la lecture relance sa piste, avec une courte coupure.
+- La fréquence des médias n'est pas conservée au rendu : tout sort en 48 kHz.
+
+### Stockage local
+
+- Le navigateur peut effacer les données d'un site peu utilisé, surtout Safari après sept jours sans visite. Synchronisez ou exportez une archive.
+- La page n'a pas de service worker : il faut le réseau pour l'ouvrir, pas pour travailler ensuite.
+- Deux onglets sur le même projet s'écrasent : un avis s'affiche, et le dernier enregistré gagne.

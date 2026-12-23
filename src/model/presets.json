@@ -1,0 +1,21 @@
+[
+  { "name": "Voix claire", "effects": [
+    { "type": "eq", "params": { "lowCut": 90, "midFreq": 3200, "midGain": 2.5, "midQ": 0.8, "highGain": 2 } },
+    { "type": "compressor", "params": { "threshold": -22, "ratio": 3.5, "attack": 0.006, "release": 0.14, "makeup": 2 } },
+    { "type": "reverb", "params": { "decay": 1.2, "preDelay": 0.03, "mix": 0.14 } } ] },
+  { "name": "Voix cassette", "effects": [
+    { "type": "eq", "params": { "lowCut": 320, "midFreq": 1600, "midGain": 5, "midQ": 0.7, "highGain": -9 } },
+    { "type": "saturation", "params": { "drive": 18, "tone": 4200, "output": -7 } },
+    { "type": "delay", "params": { "time": 0.11, "feedback": 0.18, "tone": 2800, "mix": 0.2 } } ] },
+  { "name": "Basse serrée", "effects": [
+    { "type": "eq", "params": { "lowCut": 35, "lowGain": 2, "midFreq": 420, "midGain": -3, "midQ": 1.1 } },
+    { "type": "compressor", "params": { "threshold": -24, "ratio": 5, "attack": 0.02, "release": 0.12, "makeup": 2 } },
+    { "type": "saturation", "params": { "drive": 9, "tone": 5200, "output": -4, "mix": 0.4 } } ] },
+  { "name": "Batterie parallèle", "effects": [
+    { "type": "compressor", "params": { "threshold": -30, "ratio": 8, "attack": 0.004, "release": 0.09 } },
+    { "type": "saturation", "params": { "drive": 12, "tone": 14000, "output": -5, "mix": 0.35 } } ] },
+  { "name": "Guitare lointaine", "effects": [
+    { "type": "eq", "params": { "lowCut": 140, "midFreq": 900, "midGain": -2, "highGain": -4 } },
+    { "type": "delay", "params": { "time": 0.42, "feedback": 0.45, "tone": 3200, "mix": 0.3 } },
+    { "type": "reverb", "params": { "decay": 4.2, "preDelay": 0.04, "tone": 4800, "mix": 0.38 } } ] }
+]

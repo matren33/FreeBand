@@ -1,0 +1,26 @@
+# Publie FreeBand sur GitLab Pages à chaque commit de la branche par défaut.
+image: node:24-alpine
+
+cache:
+  key: { files: [package-lock.json] }
+  paths: [.npm/]
+
+pages:
+  stage: deploy
+  script:
+    - npm ci --cache .npm --prefer-offline
+    - npm test
+    - npm run build
+  pages:
+    publish: dist
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+verifier:
+  stage: test
+  script:
+    - npm ci --cache .npm --prefer-offline
+    - npm test
+    - npm run build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
