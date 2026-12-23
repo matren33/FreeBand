@@ -11,7 +11,7 @@ import { askRemoveTrack } from './confirm';
 import { Field, formatPan, IconButton, Param, useStudio } from './controls';
 import { OutputSelect } from './Mixer';
 import { SoundSelect } from './PlayPanel';
-import { TAPE } from './theme';
+import { SWATCHES, TAPE, tape } from './theme';
 
 export function TrackPanel() {
   const project = useStudio((s) => s.preview?.workspace.project ?? s.ws.project);
@@ -37,7 +37,7 @@ export function TrackPanel() {
       {found && <ClipSection project={project} clip={found.clip} trackName={found.track.name} />}
       <section>
         <div class="swatches" role="group" aria-label="Couleur">
-          {TAPE.map((c, i) => <button type="button" key={c} style={{ background: c }} aria-label={`Couleur ${i + 1}`} aria-pressed={track.color % TAPE.length === i} onClick={() => set({ color: i })} />)}
+          {SWATCHES.map(([i, name]) => <button type="button" key={i} style={{ background: tape(i) }} title={name} aria-label={name} aria-pressed={track.color % TAPE.length === i} onClick={() => set({ color: i })} />)}
         </div>
         <Param spec={VOLUME_SPEC} value={track.volumeDb} onChange={(v) => set({ volumeDb: Math.round(v * 10) / 10 }, `vol-${track.id}`)} />
         <Param spec={PAN_SPEC} value={track.pan} format={formatPan} onChange={(v) => set({ pan: Math.round(v * 100) / 100 }, `pan-${track.id}`)} />

@@ -75,7 +75,7 @@ export function Param({ spec, value, onChange, format }: { spec: ParamSpec; valu
 }
 
 /** Champ qui ne valide qu'à la fin de la saisie. */
-export function Field({ value, onCommit, label, type = 'text', ...rest }: { value: string; onCommit: (v: string) => void; label: string; type?: 'text' | 'number'; class?: string; step?: string; min?: string; max?: string; maxLength?: number }) {
+export function Field({ value, onCommit, label, type = 'text', ...rest }: { value: string; onCommit: (v: string) => void; label: string; type?: 'text' | 'number'; class?: string; step?: string; min?: string; max?: string; maxLength?: number; placeholder?: string }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => { if (draft !== null && draft !== value) onCommit(draft); setDraft(null); };
   return (
@@ -99,11 +99,11 @@ export function Meter({ id }: { id: string }) {
   return <span class="meter" aria-hidden="true"><span ref={bar} /></span>;
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
+export function Dialog({ title, onClose, children, class: name }: { title: string; onClose: () => void; children: ComponentChildren; class?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
   return (
-    <dialog ref={ref} onClose={onClose} onKeyDown={(e) => e.stopPropagation()} aria-label={title}>
+    <dialog ref={ref} class={name} onClose={onClose} onKeyDown={(e) => e.stopPropagation()} aria-label={title}>
       <header><h2>{title}</h2><IconButton icon="close" label="Fermer" onClick={() => ref.current?.close()} /></header>
       {children}
     </dialog>

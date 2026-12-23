@@ -13,12 +13,15 @@ type Node = Record<string, unknown>;
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isSet = (v: unknown): v is { id: string }[] => Array.isArray(v) && (v.length === 0 || isEntityArray(v));
 
+/** Les parties communes par référence sont sautées : comparer deux états voisins coûte peu, même sur un gros projet. */
 function walk(a: unknown, b: unknown, path: string[], ops: DeltaOp[]): void {
+  if (a === b) return;
   if (isNode(a) && isNode(b)) {
-    for (const k of Object.keys(a)) if (!Object.hasOwn(b, k)) ops.push(['del', [...path, k]]);
+    for (const k of Object.keys(a)) if (a[k] !== undefined && b[k] === undefined) ops.push(['del', [...path, k]]);
     for (const k of Object.keys(b)) {
-      if (Object.hasOwn(a, k)) walk(a[k], b[k], [...path, k], ops);
-      else ops.push(['set', [...path, k], b[k]]);
+      if (b[k] === undefined) continue;
+      if (a[k] !== undefined) walk(a[k], b[k], [...path, k], ops);
+      else ops.push(['set', [...path, k], canonicalize(b[k])]);
     }
   } else if (isSet(a) && isSet(b)) {
     const A = new Map(a.map((x) => [x.id, x])), B = new Map(b.map((x) => [x.id, x]));
@@ -26,14 +29,14 @@ function walk(a: unknown, b: unknown, path: string[], ops: DeltaOp[]): void {
     for (const [id, y] of B) {
       const x = A.get(id);
       if (x) walk(x, y, [...path, `#${id}`], ops);
-      else ops.push(['set', [...path, `#${id}`], y]);
+      else ops.push(['set', [...path, `#${id}`], canonicalize(y)]);
     }
-  } else if (!sameValue(a, b)) ops.push(['set', path, b]);
+  } else if (!sameValue(a, b)) ops.push(['set', path, canonicalize(b)]);
 }
 
 export function diffWorkspace(base: Workspace, next: Workspace): DeltaOp[] {
   const ops: DeltaOp[] = [];
-  walk(canonicalize(base), canonicalize(next), [], ops);
+  walk(base, next, [], ops);
   return ops;
 }
 

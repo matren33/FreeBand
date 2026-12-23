@@ -4,11 +4,14 @@ import { newId } from '../model/ids';
 import { EFFECT_LABELS, EFFECT_SPECS } from '../model/params';
 import { PPQ, type AudioClip, type AutomationLane, type Clip, type Id, type Project, type Track } from '../model/schema';
 import { clipEnd, clipTicks, formatPosition, projectEnd, secondsToTicks, snapTicks, ticksPerBar, ticksToSeconds } from '../model/time';
+import type { Doing, Place } from '../p2p/live';
 import { studio } from '../state/studio';
+import { useSelect } from '../state/store';
 import { drawArrange, laneY, LANE_H, LANE_PAD, layoutRows, LOOP_H, ROW_H, RULER_H, type Row } from './arrange-draw';
 import { formatParam, fromUnit, IconButton, Meter, useFrame, useStudio } from './controls';
 import { askRemoveTrack } from './confirm';
 import { newTrackItems, openMenu, pickSounds, trackMenu, type MenuContent } from './menu';
+import { Cursors, personColor } from './People';
 import { tape } from './theme';
 
 type Drag =
@@ -22,6 +25,7 @@ type Drag =
 /** Endroit visé par un fichier qui survole l'arrangement. `track` est nul quand une piste sera créée. */
 interface DropTarget { track: Id | null; tick: number; x: number; y: number; h: number; label: string }
 
+const DOING: Partial<Record<Drag['kind'], Doing>> = { move: 'move', trim: 'trim', fade: 'trim', point: 'automation' };
 let gesture = 0;
 
 export function Arrange() {
@@ -32,12 +36,14 @@ export function Arrange() {
   const track = useStudio((s) => s.track);
   const pxPerBeat = useStudio((s) => s.pxPerBeat);
   const assets = useStudio((s) => s.assets);
+  const others = useSelect(studio.others, (s) => s.clips);
   const scroller = useRef<HTMLDivElement>(null);
   const holder = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const drag = useRef<{ d: Drag; key: string } | null>(null);
   const dirty = useRef(true);
+  const probe = useRef<{ track: Id; x: number; y: number; value: number } | null>(null);
   const [size, setSize] = useState({ w: 800, h: 400 });
   const [target, setTarget] = useState<DropTarget | null>(null);
 
@@ -76,7 +82,7 @@ export function Arrange() {
     const g = cv.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawArrange({
-      g, width: size.w, height: size.h, scrollX: el.scrollLeft, scrollY: el.scrollTop, pxPerTick, project, rows, selected, track,
+      g, width: size.w, height: size.h, scrollX: el.scrollLeft, scrollY: el.scrollTop, pxPerTick, project, rows, selected, track, probe: probe.current, others: new Map([...others].map(([id, color]) => [id, personColor({ color })])),
       annotations: Object.values(annotations), peaks: (sha) => studio.peaks.get(sha), asset: (sha) => assets[sha],
     });
   });
@@ -108,7 +114,7 @@ export function Arrange() {
   const begin = (e: PointerEvent, d: Drag) => {
     canvas.current!.setPointerCapture(e.pointerId);
     drag.current = { d, key: `drag-${++gesture}` };
-    if (d.kind !== 'seek' && d.kind !== 'loop') studio.beginGesture();
+    if (d.kind !== 'seek' && d.kind !== 'loop') studio.beginGesture(DOING[d.kind], cmd.findClip(project, 'id' in d ? d.id : 'clip' in d ? d.clip.id : '')?.track.id ?? ('trackId' in d ? d.trackId : null));
   };
 
   const down = (e: PointerEvent) => {
@@ -150,8 +156,38 @@ export function Arrange() {
     else begin(e, { kind: 'move', base, ids: already ? [...selected] : [h.clip.id], grabbed: h.clip, trackId: row.track.id, tick: p.tick, moved: false });
   };
 
+  const place = (p: ReturnType<typeof locate>): Place | null => {
+    const tick = Math.round(p.tick);
+    // Règle : pas de piste, une fraction de sa hauteur.
+    if (p.py <= RULER_H) return { in: 'arrange', id: '', tick, y: Math.round((p.py / RULER_H) * 100) / 100 };
+    return p.row ? { in: 'arrange', id: p.row.track.id, tick, y: Math.round(((p.y - p.row.y) / p.row.h) * 100) / 100 } : null;
+  };
+  const toXY = (at: Place) => {
+    const el = scroller.current;
+    const row = at.id ? rows.find((r) => r.track.id === at.id) : null;
+    if (!el || (at.id && !row)) return null;
+    const x = at.tick * pxPerTick - el.scrollLeft, y = row ? RULER_H + row.y + Math.min(1, at.y) * row.h - el.scrollTop : at.y * RULER_H;
+    return x < 0 || x > size.w || y > size.h || (row && y < RULER_H) ? null : { x, y };
+  };
+
+  /** Valeur sous le pointeur : celle du point visé ou tenu, sinon celle qu'un clic poserait. */
+  const sense = (p: ReturnType<typeof locate>) => {
+    const d = drag.current?.d, held = d?.kind === 'point' ? d.row : undefined;
+    const row = held ?? (d ? undefined : p.row);
+    const old = probe.current;
+    if (row?.lane && (held || p.y >= row.lane.y)) {
+      const { spec, y } = row.lane;
+      const near = held ? undefined : row.track.automation.find((l) => l.id === row.lane!.target)?.points.find((q) => Math.hypot((q.tick - p.tick) * pxPerTick, laneY(q.value, spec, y) - p.y) < 9);
+      const value = near?.value ?? Math.round(fromUnit(1 - (p.y - y - LANE_PAD) / (LANE_H - 2 * LANE_PAD), spec) * 1000) / 1000;
+      probe.current = { track: row.track.id, x: near ? near.tick * pxPerTick - scroller.current!.scrollLeft : p.px, y: p.y, value };
+    } else probe.current = null;
+    if (old || probe.current) dirty.current = true;
+  };
+
   const move = (e: PointerEvent) => {
     const p = locate(e);
+    studio.pointAt(place(p));
+    sense(p);
     const current = drag.current;
     if (!current) {
       const h = p.py > RULER_H ? hit(p) : null;
@@ -174,24 +210,24 @@ export function Arrange() {
         const start = snap(d.grabbed.start + p.tick - d.tick, e.altKey);
         const delta = Math.max(start - d.grabbed.start, -Math.min(...d.ids.map((id) => cmd.findClip(d.base, id)?.clip.start ?? 0)));
         const over = d.ids.length === 1 && p.row ? p.row.track.id : null;
-        studio.edit(() => d.ids.reduce((q, id) => {
+        studio.editFrom(d.base, (base) => d.ids.reduce((q, id) => {
           const f = cmd.findClip(d.base, id);
           return f ? cmd.moveClip(q, id, f.clip.start + delta, over ?? f.track.id) : q;
-        }, d.base), key);
+        }, base), key);
         break;
       }
-      case 'trim': studio.edit(() => cmd.trimClip(d.base, d.id, d.edge, snap(p.tick, e.altKey)), key); break;
+      case 'trim': studio.editFrom(d.base, (base) => cmd.trimClip(base, d.id, d.edge, snap(p.tick, e.altKey)), key); break;
       case 'fade': {
         const at = ticksToSeconds(p.tick - d.clip.start, bpm);
         const sec = Math.round(Math.min(d.clip.durationSec, Math.max(0, d.side === 'in' ? at : d.clip.durationSec - at)) * 1000) / 1000;
-        studio.edit(() => cmd.updateClip<AudioClip>(d.base, d.clip.id, (c) => ({ ...c, [d.side === 'in' ? 'fadeInSec' : 'fadeOutSec']: sec < 0.01 ? 0 : sec })), key);
+        studio.editFrom(d.base, (base) => cmd.updateClip<AudioClip>(base, d.clip.id, (c) => ({ ...c, [d.side === 'in' ? 'fadeInSec' : 'fadeOutSec']: sec < 0.01 ? 0 : sec })), key);
         break;
       }
       case 'point': {
         const { spec, y } = d.row.lane!;
         const value = Math.round(fromUnit(1 - (p.y - y - LANE_PAD) / (LANE_H - 2 * LANE_PAD), spec) * 1000) / 1000;
         const points = d.lane.points.map((q) => (q.id === d.pointId ? { ...q, tick: Math.round(snap(p.tick, e.altKey)), value } : q));
-        studio.edit(() => cmd.setAutomation(d.base, d.trackId, { ...d.lane, points }), key);
+        studio.editFrom(d.base, (base) => cmd.setAutomation(base, d.trackId, { ...d.lane, points }), key);
         break;
       }
     }
@@ -280,12 +316,12 @@ export function Arrange() {
       if (f) openMenu(e, clipMenu(f.clip, studio.engine.position())); else if (t) openMenu(e, trackMenu(t));
       return;
     }
-    const p = locate(e), tick = Math.round(snap(p.tick, false)), place = `Mesure ${formatPosition(tick, project.tempo)}`;
+    const p = locate(e), tick = Math.round(snap(p.tick, false)), where = `Mesure ${formatPosition(tick, project.tempo)}`;
     if (p.py <= RULER_H) {
       const { loop } = project;
       const setLoop = (start: number, end: number) => studio.edit((q) => ({ ...q, loop: { enabled: true, start, end } }));
       const bar = ticksPerBar(project.tempo);
-      openMenu(e, { title: place, detail: 'Règle', items: [
+      openMenu(e, { title: where, detail: 'Règle', items: [
         playFrom(tick),
         { label: 'Placer la tête de lecture ici', run: () => studio.seek(tick) },
         { label: 'Commenter ici', run: () => { studio.seek(tick); studio.patch({ side: 'comments' }); } },
@@ -297,7 +333,7 @@ export function Arrange() {
       return;
     }
     if (!p.row) {
-      openMenu(e, { title: 'Arrangement', detail: place, items: [
+      openMenu(e, { title: 'Arrangement', detail: where, items: [
         { label: 'Importer un son ici…', run: () => pickSounds(null, tick) }, ...newTrackItems(), null, playFrom(tick), paste(tick, null),
       ] });
       return;
@@ -325,7 +361,7 @@ export function Arrange() {
       openMenu(e, clipMenu(h.clip, p.tick));
       return;
     }
-    openMenu(e, { title: t.name, detail: place, items: [
+    openMenu(e, { title: t.name, detail: where, items: [
       t.kind === 'audio' && { label: 'Importer un son ici…', run: () => pickSounds(t.id, tick) },
       t.kind === 'instrument' && { label: 'Nouveau motif ici', hint: 'Double-clic', run: () => studio.addMidiClip(t.id, tick) },
       paste(tick, t.id),
@@ -357,8 +393,9 @@ export function Arrange() {
           <div style={{ width: `${contentW}px` }}>
             <div class="canvas-holder" ref={holder} style={{ width: `${size.w}px`, height: `${size.h}px` }}>
               <canvas ref={canvas} role="img" aria-label="Arrangement des clips. Les réglages du clip choisi sont dans le panneau Piste."
-                onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDblClick={double} />
+                onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { studio.pointAt(null); probe.current = null; dirty.current = true; }} onDblClick={double} />
               <div class="playhead" ref={head} />
+              <Cursors place="arrange" toXY={toXY} />
               {target && <>
                 <div class="drop-row" style={{ top: `${target.y}px`, height: `${target.h}px` }} />
                 <div class="drop-line" style={{ left: `${target.x}px`, top: `${target.y}px`, height: `${target.h}px` }} />

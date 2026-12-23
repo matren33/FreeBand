@@ -1,6 +1,7 @@
 /**
  * Essais de bout en bout dans un vrai navigateur (Edge ou Chrome installé).
  *   npm run test:e2e            FREEBAND_BROWSER=chrome pour changer de navigateur
+ *   npm run test:e2e -- salon   un seul groupe
  * Les groupes ne partagent rien (un contexte de navigateur chacun) et s'exécutent en parallèle.
  * La version testée est la version de production (CSP comprise), avec `window.studio` exposé.
  */
@@ -12,6 +13,7 @@ import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
+import { startBroker } from './broker.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const out = join(root, 'tests/e2e/out');
@@ -31,19 +33,22 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404).end(); }
 });
 await new Promise((r) => server.listen(4179, r));
+const broker = await startBroker(4180);
 const URL_ = 'http://localhost:4179/freeband/';
 
 const browser = await chromium.launch({
   channel: process.env.FREEBAND_BROWSER ?? 'msedge',
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 });
-const person = async (problems, size = { width: 1440, height: 900 }) => {
+const person = async (problems, size = { width: 1440, height: 900 }, name = 'Essai') => {
   const context = await browser.newContext({ viewport: size, permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   page.on('pageerror', (e) => problems.push(`exception : ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console : ${m.text()}`); });
   await page.goto(URL_);
-  await page.waitForSelector('.app');
+  await page.fill('.welcome input', name);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.app:not([inert])');
   return page;
 };
 
@@ -212,6 +217,55 @@ step('retrouve le projet et les médias après rechargement', async () => {
   await a.waitForFunction(() => Object.values(studio.state.assets).every((s) => s === 'ready') && studio.peaks.size === 1);
 });
 
+step('demande le nom une seule fois, à la première visite', async () => {
+  const p = await (await a.context().browser().newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  await p.goto(URL_);
+  await p.waitForSelector('.welcome');
+  assert.equal(await p.evaluate(() => document.activeElement === document.querySelector('.welcome input')), true);
+  assert.equal(await p.locator('.welcome button').isDisabled(), true);
+  // Les raccourcis du studio restent inactifs derrière cet écran.
+  await p.keyboard.type('Rosa Lune');
+  assert.equal(await p.evaluate(() => studio.state.recording || studio.state.playing), false);
+  await p.screenshot({ path: join(out, '10-nom.png') });
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.welcome', { state: 'detached' });
+  assert.equal(await p.evaluate(() => studio.state.settings.author), 'Rosa Lune');
+  await p.evaluate(() => studio.patch({ side: 'p2p' }));
+  assert.equal(await p.locator('aside [aria-label="Votre nom"]').inputValue(), 'Rosa Lune');
+  await p.reload(); await p.waitForSelector('.app');
+  assert.equal(await p.locator('.welcome').count(), 0);
+  await p.context().close();
+});
+
+step('montre le chargement des sons à l\'ouverture d\'une musique', async () => {
+  await importTone(a, 0.5, 'court.wav'); await importTone(a, 1, 'moyen.wav'); await importTone(a, 1.5, 'long.wav');
+  const id = await a.evaluate(() => studio.project.id);
+  await a.evaluate(() => studio.newProject());
+  await a.waitForSelector('.loading', { state: 'detached' });
+  await a.evaluate((x) => {
+    const get = studio.assetStore.get.bind(studio.assetStore);
+    let n = 0;
+    studio.assetStore.get = async (sha) => { await new Promise((r) => setTimeout(r, 600 + 700 * n++)); return get(sha); };
+    window.rendre = () => { studio.assetStore.get = get; };
+    return studio.openLocal(x);
+  }, id);
+  await a.waitForSelector('.loading');
+  await a.waitForFunction(() => /^1 sur [2-9]/.test(document.querySelector('.loading p')?.textContent ?? ''), null, { timeout: 5000 });
+  await a.screenshot({ path: join(out, '11-chargement.png') });
+  await a.waitForSelector('.loading', { state: 'detached', timeout: 10000 });
+  assert.equal(await a.evaluate(() => Object.values(studio.state.assets).includes('loading')), false);
+  await a.evaluate(() => window.rendre());
+});
+
+step('annonce le site aux réseaux sociaux', async () => {
+  const html = await readFile(join(site, 'index.html'), 'utf8');
+  assert.ok(!html.includes('%SITE_URL%'));
+  const image = /property="og:image" content="(https:[^"]+)"/.exec(html)?.[1];
+  assert.match(image ?? '', /^https:\/\/.+\/og\.png$/);
+  const png = await readFile(join(site, 'og.png'));
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+});
+
 step('affiche un commentaire hostile comme du texte', async () => {
   await viaMenu(a, 'Collaboration', 'Commentaires');
   await a.fill('aside textarea', '<img src=x onerror="window.pirate=1"><b>gras</b>');
@@ -284,18 +338,18 @@ step('ouvre un menu propre à l\'élément au clic droit', async () => {
   assert.match(await menu.innerText(), /Rythme A[\s\S]*notes[\s\S]*Scinder ici/);
   await a.screenshot({ path: join(out, '5-menu.png') });
   await menu.locator('text=Scinder ici').click();
-  assert.equal(await menu.count(), 0); assert.equal(await clips(), n + 1);
+  await menu.waitFor({ state: 'detached' }); assert.equal(await clips(), n + 1);
   await a.keyboard.press('Control+z'); assert.equal(await clips(), n);
 
   // Le clic qui ferme ne déplace pas la tête de lecture ; Échap ferme aussi.
   await right(box.x + 200, box.y + 30);
   assert.match(await menu.innerText(), /Règle/);
   await a.mouse.click(box.x + 400, box.y + 44 + 68 * 3 + 30);
-  assert.equal(await menu.count(), 0); assert.equal(await a.evaluate(() => studio.engine.position()), 0);
+  await menu.waitFor({ state: 'detached' }); assert.equal(await a.evaluate(() => studio.engine.position()), 0);
   await a.click('.header .name >> nth=1', { button: 'right' });
   assert.match(await menu.innerText(), /Basse[\s\S]*Rendre muette/);
   await a.keyboard.press('End'); await a.keyboard.press('ArrowUp'); await a.keyboard.press('Escape');
-  assert.equal(await menu.count(), 0);
+  await menu.waitFor({ state: 'detached' });
 
   await a.click('.param:has-text("Volume")', { button: 'right' });
   assert.match(await menu.innerText(), /Volume[\s\S]*Valeur par défaut : 0,0 dB/);
@@ -312,7 +366,7 @@ step('ouvre un menu propre à l\'élément au clic droit', async () => {
 
   // Un champ de texte garde le menu du navigateur.
   const native = await a.evaluate(() => document.querySelector('.project-name').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 20 })));
-  assert.equal(native, true); assert.equal(await menu.count(), 0);
+  assert.equal(native, true); await menu.waitFor({ state: 'detached' });
 });
 
 step('ouvre le menu des notes dans le piano roll', async () => {
@@ -392,7 +446,7 @@ step('gratte la guitare et frappe la batterie', async () => {
   await a.mouse.move(s.x + 90, s.y + 6, { steps: 24 });
   assert.equal(await a.evaluate(() => studio.keysDown.get().pitches.size), 6);
   assert.equal(await a.locator('.fret[style*="background"]').count(), 6);
-  assert.ok(await level() > 0.05);
+  assert.ok(await level(1200) > 0.05);
   await a.screenshot({ path: join(out, '8-guitare.png') });
   await a.mouse.up();
   await a.selectOption('.play select', 'Basse électrique');
@@ -401,7 +455,7 @@ step('gratte la guitare et frappe la batterie', async () => {
   assert.equal(await a.locator('.pad').count(), 12);
   await a.waitForTimeout(700);
   await a.locator('.pad').first().click();
-  assert.ok(await level() > 0.05);
+  assert.ok(await level(1200) > 0.05);
   await a.screenshot({ path: join(out, '9-batterie.png') });
 });
 
@@ -466,8 +520,8 @@ step('relie deux navigateurs en WebRTC, transfère les médias, puis un delta', 
   a = await open();
   await importTone(a, 3, 'la440.wav');
   const b = await open();
-  for (const p of [a, b]) await viaMenu(p, 'Collaboration', 'Échange direct');
-  for (const [p, name] of [[a, 'Alix'], [b, 'Bo']]) { await p.fill('aside [aria-label="Votre nom"]', name); await p.keyboard.press('Enter'); await p.click('text=Connexion par copier-coller'); }
+  for (const p of [a, b]) await viaMenu(p, 'Collaboration', 'Salon en direct');
+  for (const [p, name] of [[a, 'Alix'], [b, 'Bo']]) { await p.fill('aside [aria-label="Votre nom"]', name); await p.keyboard.press('Enter'); await p.click('text=Autres façons de se connecter'); }
   await a.click('text=Créer une invitation');
   const offer = await a.locator('aside textarea[readonly]').inputValue({ timeout: 15000 });
   await b.locator('aside textarea').last().fill(offer);
@@ -498,16 +552,6 @@ step('relie deux navigateurs en WebRTC, transfère les médias, puis un delta', 
   await b.context().close();
 });
 
-step('connecte deux onglets par un salon chiffré', async () => {
-  const b = await a.context().newPage();
-  await b.goto(URL_); await b.waitForSelector('.app');
-  await a.evaluate(() => studio.openRoom('tab'));
-  const code = await a.evaluate(() => studio.state.room.code);
-  await b.evaluate((c) => studio.openRoom('tab', c), code);
-  await a.waitForFunction(() => studio.state.peers.some((p) => p.ready), null, { timeout: 20000 });
-  await b.close();
-});
-
 step('garde une mise en page utilisable à 390 px', async () => {
   const b = await open({ width: 390, height: 844 });
   await b.evaluate(() => studio.patch({ side: null }));
@@ -519,7 +563,140 @@ step('garde une mise en page utilisable à 390 px', async () => {
 
 });
 
-const lines = await Promise.all(groups.map(async ({ name, define }) => {
+group('salon', (step, open) => {
+let a, b, c, code;
+const settle = (page) => page.waitForFunction(() => studio.state.room?.phase === 'host' || studio.state.room?.phase === 'guest', null, { timeout: 20000 });
+const members = (page, n) => page.waitForFunction((k) => studio.state.room?.members.length === k, n, { timeout: 20000 });
+const volume = (page, i) => page.evaluate((k) => studio.project.tracks.find((t) => t.name === k)?.volumeDb, i);
+const setVolume = (page, name, v) => page.evaluate(([n, x]) => studio.edit((p) => ({ ...p, tracks: p.tracks.map((t) => (t.name === n ? { ...t, volumeDb: x } : t)) })), [name, v]);
+const sees = (page, name, v) => page.waitForFunction(([n, x]) => studio.project.tracks.find((t) => t.name === n)?.volumeDb === x, [name, v], { timeout: 8000 });
+const entrer = async (name, size) => {
+  const page = await open(size);
+  await page.evaluate((n) => studio.setSettings({ author: n, relays: 'ws://localhost:4180/mqtt', iceJson: '[]' }), name);
+  return page;
+};
+let names;
+
+step('crée un salon, puis deux personnes le rejoignent avec le code', async () => {
+  a = await entrer('Alix'); b = await entrer('Bo'); c = await entrer('Cam');
+  await a.evaluate(() => studio.edit((p) => ({ ...p, name: 'Morceau commun' })));
+  await viaMenu(a, 'Collaboration', 'Salon en direct');
+  await a.click('button:has-text("Créer un salon")');
+  await settle(a);
+  code = await a.locator('aside .code').textContent();
+  assert.match(code, /^\w{4}-\w{4}-\w{4}$/);
+  assert.equal(code.length, 14);
+  for (const p of [b, c]) {
+    await viaMenu(p, 'Collaboration', 'Salon en direct');
+    await p.fill('aside form input', code);
+    await p.click('button:has-text("Rejoindre le salon")');
+  }
+  await Promise.all([a, b, c].map((p) => members(p, 3)));
+  await Promise.all([a, b, c].map(settle));
+  for (const p of [b, c]) assert.equal(await p.evaluate(() => studio.project.name), 'Morceau commun');
+  names = await a.evaluate(() => studio.project.tracks.map((t) => t.name));
+});
+
+step('synchronise les modifications dans tous les sens, curseurs et noms compris', async () => {
+  await setVolume(a, names[0], -11); await setVolume(b, names[1], -12); await setVolume(c, names[2], -13);
+  for (const p of [a, b, c]) for (const [i, v] of [[0, -11], [1, -12], [2, -13]]) await sees(p, names[i], v);
+  // Annuler ne touche que son propre changement.
+  await b.keyboard.press('Control+z');
+  await a.waitForFunction((n) => studio.project.tracks.find((t) => t.name === n).volumeDb !== -12, names[1]);
+  assert.equal(await volume(a, names[0]), -11); assert.equal(await volume(b, names[2]), -13);
+
+  const box = await b.locator('.arrange canvas').boundingBox();
+  await b.mouse.move(box.x + 70, box.y + 44 + 34);
+  await b.mouse.down();
+  await b.mouse.move(box.x + 70 + 28 * 4, box.y + 44 + 34, { steps: 8 });
+  await a.waitForFunction(() => [...document.querySelectorAll('.cursor')].some((x) => x.style.visibility === 'visible' && /^Bo déplace un clip/.test(x.textContent)), null, { timeout: 5000 });
+  // Pendant le geste de Bo, Alix change la même piste : les deux changements restent.
+  await setVolume(a, names[0], -17); await sees(b, names[0], -17);
+  await b.mouse.move(box.x + 70 + 28 * 8, box.y + 44 + 34, { steps: 8 });
+  await a.waitForTimeout(500);
+  await a.screenshot({ path: join(out, '6-salon.png') });
+  await b.mouse.up();
+  assert.equal(await volume(b, names[0]), -17);
+  const first = (p) => p.evaluate((n) => studio.project.tracks.find((t) => t.name === n).clips.map((x) => x.start).join(), names[0]);
+  await a.waitForTimeout(400);
+  assert.equal(await first(a), await first(b));
+  assert.equal(await volume(c, names[0]), -17);
+  const gap = await a.evaluate(() => { const m = document.querySelector('.members'); return m.querySelectorAll('.dot').length; });
+  assert.equal(gap, 3);
+});
+
+step('fait suivre un son importé à tous les membres', async () => {
+  await importTone(b, 2, 'partage.wav');
+  for (const p of [a, c]) await p.waitForFunction(() => Object.entries(studio.project.assets).some(([sha, m]) => m.name === 'partage.wav' && studio.state.assets[sha] === 'ready'), null, { timeout: 15000 });
+});
+
+step('coupe la connexion : copie locale, puis comparaison et réunion au retour', async () => {
+  await b.waitForTimeout(6500);
+  // Coupure nette de Bo : plus rien ne passe, ni direct ni rendez-vous.
+  await b.evaluate(() => {
+    const { room } = studio, box = room.mailbox, post = box.post;
+    window.reconnecter = () => { box.post = post; delete box.connected; };
+    box.post = async () => undefined;
+    Object.defineProperty(box, 'connected', { value: false, configurable: true });
+    for (const p of room.peers.values()) { p.wire.send = () => undefined; p.wire.onmessage = null; }
+  });
+  await b.waitForSelector('.banner:has-text("Connexion au salon perdue")', { timeout: 25000 });
+  await members(a, 2);
+  await setVolume(b, names[0], -21); await setVolume(b, names[3], -22);
+  await setVolume(a, names[0], -31); await setVolume(c, names[2], -32);
+  await sees(a, names[2], -32);
+  const copies = await b.evaluate(() => studio.listBackups());
+  assert.ok(copies.some((x) => x.reason === 'Connexion perdue' && x.bytes > 100000), JSON.stringify(copies));
+  await b.evaluate(() => { studio.lostAt = 0; window.reconnecter(); });
+  await b.waitForSelector('dialog:has-text("Deux versions à réunir")', { timeout: 20000 });
+  await b.waitForTimeout(200);
+  await b.screenshot({ path: join(out, '7-comparaison.png') });
+  await b.setViewportSize({ width: 390, height: 844 });
+  await b.screenshot({ path: join(out, '7-comparaison-390.png') });
+  assert.ok(await b.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth));
+  await b.setViewportSize({ width: 1440, height: 900 });
+  await b.locator('.compare tr', { hasText: names[0] }).locator('button:has-text("La mienne")').click();
+  await b.click('button:has-text("Valider et rejoindre")');
+  await members(b, 3);
+  for (const p of [a, b, c]) for (const [i, v] of [[0, -21], [2, -32], [3, -22]]) await sees(p, names[i], v);
+});
+
+step('garde le salon ouvert quand l\'hôte part, et rouvre une copie', async () => {
+  await a.click('aside button:has-text("Quitter")');
+  await Promise.all([b, c].map((p) => members(p, 2)));
+  await Promise.all([settle(b), settle(c)]);
+  await setVolume(c, names[1], -9); await sees(b, names[1], -9);
+  await a.click('.brand');
+  await a.waitForSelector('.copies li');
+  await a.screenshot({ path: join(out, '8-copies.png') });
+  await a.locator('.copies li button:has-text("Ouvrir")').first().click();
+  await a.waitForFunction(() => studio.project.name === 'Morceau commun (copie)');
+});
+
+step('propose de revenir après un rechargement, et accepte un lien', async () => {
+  const before = await c.evaluate(() => JSON.stringify(studio.project.tracks.map((t) => [t.id, t.volumeDb, t.clips.length])));
+  await b.reload(); await b.waitForSelector('.app');
+  await b.click('.banner button:has-text("Rejoindre")');
+  await members(b, 2); await settle(b);
+  await c.waitForFunction(() => [...studio.others.get().presence.values()].every((p) => p.doing !== 'compare'), null, { timeout: 5000 });
+  // Personne n'a rien changé entre-temps : le retour ne modifie rien.
+  assert.equal(await c.evaluate(() => JSON.stringify(studio.project.tracks.map((t) => [t.id, t.volumeDb, t.clips.length]))), before);
+  assert.equal(await b.evaluate(() => /hors connexion/.test(studio.state.notice?.text ?? '')), false);
+  const d = await entrer('Dana', { width: 390, height: 844 });
+  await d.goto(`${URL_}#salon=${code}`); await d.waitForSelector('.app');
+  await d.click('.banner button:has-text("Rejoindre")');
+  await members(d, 3); await settle(d);
+  await d.waitForFunction(() => studio.others.get().members.length === 2 && [...studio.others.get().presence.values()].every((p) => p.doing !== 'compare'), null, { timeout: 5000 });
+  await d.evaluate(() => studio.patch({ side: 'p2p' }));
+  await d.waitForTimeout(200);
+  await d.screenshot({ path: join(out, '9-salon-390.png') });
+  assert.ok(await d.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+});
+
+});
+
+const only = process.argv.slice(2);
+const lines = await Promise.all(groups.filter((g) => !only.length || only.includes(g.name)).map(async ({ name, define }) => {
   const problems = [], steps = [], log = [];
   define((title, run) => steps.push([title, run]), (size) => person(problems, size));
   for (const [title, run] of steps) {
@@ -536,5 +713,5 @@ const lines = await Promise.all(groups.map(async ({ name, define }) => {
 }));
 console.log(lines.flat().join('\n'));
 await browser.close();
-server.close();
+server.close(); broker.close();
 process.exit(lines.flat().some((l) => l.startsWith('ÉCHEC')) ? 1 : 0);

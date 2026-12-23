@@ -1,6 +1,6 @@
 # FreeBand
 
-Studio multipiste dans le navigateur. Le son est traité sur votre machine, l'historique vit dans un dépôt GitLab, et les brouillons passent directement d'un navigateur à l'autre. Aucun serveur FreeBand n'existe.
+Studio multipiste dans le navigateur. Le son est traité sur votre machine, l'historique vit dans un dépôt GitLab, et plusieurs personnes peuvent travailler en direct sur la même musique, de navigateur à navigateur. Aucun serveur FreeBand n'existe.
 
 Site : <https://matren33.github.io/FreeBand/>
 
@@ -15,7 +15,7 @@ npm run dev        # http://localhost:5173
 | --- | --- |
 | `npm run build` | Vérifie les types et construit `dist/` |
 | `npm test` | Tests unitaires (modèle, fusion, audio, GitLab, P2P) |
-| `npm run test:e2e` | Essais dans Edge. `FREEBAND_BROWSER=chrome` pour Chrome |
+| `npm run test:e2e` | Essais dans Edge. `FREEBAND_BROWSER=chrome` pour Chrome, `-- salon` pour un seul groupe |
 
 Node 22 ou plus récent est nécessaire pour le développement.
 
@@ -26,6 +26,8 @@ Node 22 ou plus récent est nécessaire pour le développement.
 - **GitHub Pages** : [.github/workflows/pages.yml](.github/workflows/pages.yml). Dans les réglages du dépôt, choisissez « GitHub Actions » comme source de Pages. Avec « Deploy from a branch », GitHub sert le code source au lieu de `dist/`, et la page reste vide.
 - **GitLab Pages** : [.gitlab-ci.yml](.gitlab-ci.yml).
 
+L'aperçu du lien (Open Graph) exige des adresses absolues. Pour publier ailleurs que sur `matren33.github.io/FreeBand`, construisez avec `SITE_URL=https://votre-site.example npm run build`. L'image est [public/og.png](public/og.png).
+
 Préférez un domaine dédié. Sur `compte.github.io`, tous vos sites partagent la même origine, donc le même stockage : un autre de vos sites pourrait lire les projets et le jeton de FreeBand.
 
 ### Connexion à GitLab
@@ -34,6 +36,20 @@ Deux moyens, au choix de la personne qui utilise le studio :
 
 1. **Jeton d'accès personnel**, portée `api`.
 2. **OAuth avec PKCE.** Créez une application dans GitLab (Préférences, Applications), décochez « Confidential », cochez `api`, et donnez l'adresse exacte du site comme redirection. Pour préremplir l'identifiant, construisez avec `VITE_GITLAB_CLIENT_ID`. Cet identifiant est public.
+
+## Jouer à plusieurs, en direct
+
+1. Menu, Collaboration, Salon en direct, « Créer un salon ». Votre nom est celui donné à la première visite ; il se change au même endroit.
+2. Envoyez le code (`abcd-efgh-jkmn`) ou le lien aux autres.
+3. Ils collent le code et choisissent « Rejoindre le salon ». La musique du salon s'ouvre chez eux ; leur projet précédent reste dans Projets.
+
+Chaque modification et chaque son arrive chez tous. Le curseur, le nom et l'activité de chacun s'affichent dans l'arrangement et le piano roll. Annuler ne touche que votre propre travail. La lecture et la boucle restent personnelles.
+
+**Limites.** 6 personnes et 200 Mo de sons par défaut. La personne qui crée le salon peut régler de 2 à 8 personnes et de 10 à 1000 Mo.
+
+**Coupure.** Une copie de la musique est enregistrée dans votre navigateur, puis FreeBand cherche le salon. Vous pouvez continuer à travailler. Au retour, si les deux versions ont changé, un tableau montre les écarts piste par piste : réunir, garder la vôtre ou prendre celle du salon. Les copies sont dans Projets : cinq par musique au plus, dans la même limite de taille.
+
+**Vie privée.** Le code donne accès à la musique : ne l'envoyez qu'aux personnes voulues. Les membres et les services de connexion voient votre adresse IP. La musique ne passe par aucun serveur.
 
 ## Importer vos sons
 
@@ -75,7 +91,7 @@ Le clic droit ouvre un menu propre à l'élément visé : clip, piste, règle, a
 | Ctrl + molette | Zoomer |
 | Alt en glissant | Ignorer la grille |
 
-Sur une courbe d'automation : clic pour poser un point, Alt + clic pour l'effacer, Maj + clic pour passer de rampe à palier. Dans la règle, glissez dans la bande du haut pour définir la boucle.
+Sur une courbe d'automation, chaque point affiche sa valeur, et le pointeur celle qu'un clic poserait : clic pour poser un point, Alt + clic pour l'effacer, Maj + clic pour passer de rampe à palier. Dans la règle, glissez dans la bande du haut pour définir la boucle.
 
 ## Documentation
 

@@ -10,18 +10,24 @@ import { GitLabApi, normalizeHost } from '../gitlab/api';
 import type { MergeRequest, RemoteProject, RemoteUser } from '../gitlab/provider';
 import { safeFileName, SyncService, type RemoteLink } from '../gitlab/sync';
 import * as cmd from '../model/commands';
-import { createDemoProject, createProject, createTrack } from '../model/factory';
+import { createDemoProject, createProject, createTrack, TRACK_COLORS } from '../model/factory';
 import { newId } from '../model/ids';
 import { workspaceHash } from '../model/hash';
 import { mergeWorkspaces, pruneAssets, type Conflict } from '../model/merge';
 import type { Annotation, AudioClip, Id, Instrument, MidiClip, Note, Project, Sha256, Ticks, TrackKind, Workspace } from '../model/schema';
 import { roundSec, secondsToTicks, snapTicks, ticksPerBar } from '../model/time';
 import { AUDIO_TYPES, cleanText, LIMITS, parseAnnotations, parseProject } from '../model/validate';
+import { compareWorkspaces, resolveWorkspaces, type Choice, type Row } from '../model/compare';
+import { revert, share } from '../model/live';
+import { sameValue } from '../model/canonical';
+import { IDLE, LiveRoom, songBytes, type Doing, type Member, type Phase, type Place, type Presence } from '../p2p/live';
+import { DEFAULT_RELAYS, parseRelays, RelayMailbox } from '../p2p/mqtt';
 import { idbPartials } from '../p2p/partials';
-import { GitLabMailbox, newRoomCode, Room, roomTopic, TabMailbox } from '../p2p/room';
+import { cleanRoomCode, GitLabMailbox, newRoomCode, roomSecrets } from '../p2p/room';
 import { PeerSession, type IncomingDraft, type Wire } from '../p2p/session';
 import { decodeDescription, DEFAULT_ICE, encodeDescription, parseIceServers, PeerLink } from '../p2p/webrtc';
 import { openAssetStore, type AssetStore } from '../storage/assets';
+import { backups, rooms, type Backup } from '../storage/backups';
 import { exportBundle, importBundle } from '../storage/bundle';
 import { db } from '../storage/db';
 import { projects, snapshots, type ProjectEntry } from '../storage/projects';
@@ -38,12 +44,21 @@ export interface Settings {
   countIn: number;
   inlineLimitMb: number;
   iceJson: string;
+  /** Relais de rendez-vous des salons, un par ligne. */
+  relays: string;
+  /** Limites des salons que l'on crée. */
+  roomPeople: number;
+  roomMb: number;
   gitlabHost: string;
   clientId: string;
 }
 
 export interface State {
   ready: boolean;
+  /** Première visite : le nom n'est pas encore connu. */
+  welcome: boolean;
+  /** Les sons de la musique ouverte se chargent. */
+  opening: boolean;
   ws: Workspace;
   /** Brouillon reçu, écouté avant fusion. L'édition est alors suspendue. */
   preview: IncomingDraft | null;
@@ -77,15 +92,27 @@ export interface State {
   /** Projet distant proposé par un lien de partage. */
   shared: { host: string; path: string; branch: string } | null;
   peers: Peer[];
-  room: { code: string; via: 'tab' | 'gitlab' } | null;
+  room: { code: string; via: 'relay' | 'gitlab'; phase: Phase; me: string; members: Member[]; max: number; maxMb: number } | null;
+  /** Salon proposé : reprise après une coupure, ou lien reçu. */
+  rejoin: { code: string; via: 'relay' | 'gitlab'; why: 'back' | 'link' } | null;
+  /** Deux versions à raccorder. `answer(null)` : rester hors du salon. */
+  compare: { rows: Row[]; hasBase: boolean; answer: (choices: Record<string, Choice> | null) => void } | null;
   transfer: { label: string; received: number; total: number } | null;
 }
 
 const DEFAULTS: Settings = {
+  relays: DEFAULT_RELAYS.join('\n'), roomPeople: 6, roomMb: 200,
   author: '', latencyMs: 0, countIn: 1, inlineLimitMb: 2, iceJson: JSON.stringify(DEFAULT_ICE, null, 2),
   gitlabHost: 'https://gitlab.com', clientId: (import.meta.env.VITE_GITLAB_CLIENT_ID as string | undefined) ?? '',
 };
 const HISTORY = 200;
+/** Une étape d'annulation. Plusieurs segments quand quelqu'un d'autre a modifié le projet au milieu du geste. */
+type Step = { from: Workspace; to: Workspace }[];
+/** Au-delà, une coupure n'est plus un simple hoquet : on montre les écarts avant de raccorder. */
+const BLIP_MS = 30_000;
+
+/** Ce que font les autres, à part de l'état général : cela change plusieurs fois par seconde. */
+export interface Others { members: Member[]; presence: ReadonlyMap<string, Presence>; clips: ReadonlyMap<Id, number> }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -97,19 +124,33 @@ export class Studio {
   readonly peaks = new Map<Sha256, Peaks>();
   /** Notes tenues, à part de l'état général : elles changent trop souvent pour redessiner tout l'écran. */
   readonly keysDown = new Store<{ pitches: ReadonlySet<number> }>({ pitches: new Set() });
+  readonly others = new Store<Others>({ members: [], presence: new Map(), clips: new Map() });
   private readonly holding = new Map<number, Id>();
   private readonly buffers = new Map<Sha256, AudioBuffer>();
   private assetStore!: AssetStore;
-  private past: Workspace[] = [];
-  private future: Workspace[] = [];
+  private past: Step[] = [];
+  private future: Step[] = [];
+  /** Dernier résultat d'un geste calculé depuis un état de départ figé. */
+  private gesture: { key: string; result: Project } | null = null;
   private held = false;
   private claimed: Id = '';
   private unclaim: () => void = () => undefined;
   private lastEdit = { key: '', at: 0 };
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private saveDue = 0;
+  private openingTimer: ReturnType<typeof setTimeout> | undefined;
+  private engineTimer: ReturnType<typeof setTimeout> | undefined;
   private saving: Promise<void> = Promise.resolve();
   private readonly sessions = new Map<string, PeerSession>();
-  private room: Room | null = null;
+  private room: LiveRoom | null = null;
+  /** Salons quittés exprès : leur fermeture n'est pas une erreur. */
+  private readonly left = new WeakSet<LiveRoom>();
+  private lostAt = 0;
+  private place: Place | null = null;
+  private doing: { what: Doing; on: Id | null; at: number } = { what: 'idle', on: null, at: 0 };
+  private presenceTimer: ReturnType<typeof setInterval> | undefined;
+  private basing: Promise<void> = Promise.resolve();
+  private shown: Presence = IDLE;
   private pendingLink: PeerLink | null = null;
   private recorder: Recorder | null = null;
   private take: { trackId: Id; start: Ticks; midi: Map<number, { tick: Ticks; velocity: number }>; notes: Note[] } | null = null;
@@ -117,11 +158,11 @@ export class Studio {
 
   constructor() {
     this.store = new Store<State>({
-      ready: false, ws: { project: createProject(), annotations: {} }, preview: null, drafts: [], canUndo: false, canRedo: false,
+      ready: false, welcome: false, opening: false, ws: { project: createProject(), annotations: {} }, preview: null, drafts: [], canUndo: false, canRedo: false,
       track: null, clips: new Set(), openClip: null, bottom: null, side: 'track', lanes: {}, snap: 16, pxPerBeat: 28,
       playing: false, recording: false, metronome: false, cursor: 0, inputLevel: 0, saved: 'saved', assets: {}, midi: null,
       notice: null, busy: null, conflicts: [], settings: DEFAULTS, user: null, vault: false, link: null, shared: null,
-      peers: [], room: null, transfer: null,
+      peers: [], room: null, rejoin: null, compare: null, transfer: null,
     });
   }
 
@@ -135,14 +176,17 @@ export class Studio {
   async boot(): Promise<void> {
     this.assetStore = (await openAssetStore()).store;
     const settings = { ...DEFAULTS, ...(await db.get<Partial<Settings>>('settings', 'user')) };
-    this.set({ settings, vault: await this.auth.hasVault() });
+    this.set({ settings, welcome: !settings.author.trim(), vault: await this.auth.hasVault() });
     const last = await db.get<string>('settings', 'last-project');
     let ws: Workspace | null = null;
     if (last) try { ws = await projects.load(last); } catch (e) { this.notify('error', `Projet local illisible : ${message(e)}`); }
     this.open(ws ?? { project: createDemoProject(), annotations: {} }, await db.get<RemoteLink>('links', last ?? '') ?? null);
-    this.set({ ready: true });
+    // Sur un petit écran, le panneau couvre tout l'arrangement : il reste fermé au départ.
+    this.set({ ready: true, ...(matchMedia('(max-width: 900px)').matches ? { side: null } : {}) });
 
-    addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void this.save(); });
+    addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void this.save(); this.showPresence(); });
+    // L'onglet se ferme : l'hôte passe la main tout de suite au lieu de laisser les autres attendre.
+    addEventListener('pagehide', () => { void this.room?.leave(); });
     addEventListener('beforeunload', (e) => { if (this.state.saved !== 'saved' || this.state.recording) e.preventDefault(); });
     this.readShareLink();
     addEventListener('hashchange', () => this.readShareLink());
@@ -153,7 +197,8 @@ export class Studio {
     } catch (e) { this.notify('error', message(e)); }
   }
 
-  private open(ws: Workspace, link: RemoteLink | null): void {
+  private open(ws: Workspace, link: RemoteLink | null, keepRoom = false): void {
+    if (!keepRoom && this.room) void this.leaveRoom();
     this.stop();
     this.past = []; this.future = [];
     // Les médias décodés prennent beaucoup de mémoire : ceux du projet précédent sont libérés.
@@ -167,9 +212,12 @@ export class Studio {
       track: cmd.sortedTracks(ws.project)[0]?.id ?? null,
     });
     this.engine.seek(0);
+    this.set({ opening: true });
     this.projectChanged();
+    this.checkOpening();
     this.scheduleSave();
     this.claim(ws.project.id);
+    if (!keepRoom) void this.offerRejoin(ws.project.id);
   }
   /** Un verrou par projet : prévient quand un autre onglet a déjà ouvert le même. */
   private claim(id: Id): void {
@@ -205,6 +253,18 @@ export class Studio {
   edit(change: (p: Project) => Project, key = ''): void {
     this.editWorkspace((ws) => { const project = change(ws.project); return project === ws.project ? ws : { ...ws, project }; }, key);
   }
+  /**
+   * Geste calculé depuis `base`, l'état au début du geste. Seul l'écart avec le pas précédent est appliqué :
+   * ce qu'une autre personne modifie pendant ce temps reste en place.
+   */
+  editFrom(base: Project, change: (p: Project) => Project, key: string): void {
+    const from = this.gesture?.key === key ? this.gesture.result : base, to = change(base);
+    this.gesture = { key, result: to };
+    this.editWorkspace((ws) => {
+      if (ws.project === from) return to === from ? ws : { ...ws, project: to };
+      try { return revert(ws, { ...ws, project: from }, { ...ws, project: to }); } catch { return ws; }
+    }, key);
+  }
   private editWorkspace(change: (ws: Workspace) => Workspace, key = ''): void {
     if (this.state.preview) { this.notify('info', 'Pré-écoute en cours. Fusionnez ou quittez le brouillon pour modifier.'); return; }
     const before = this.state.ws;
@@ -212,10 +272,14 @@ export class Studio {
     if (ws === before) return;
     const now = Date.now();
     if (!key || key !== this.lastEdit.key || (!key.startsWith('drag') && now - this.lastEdit.at > 900)) {
-      this.past.push(before);
+      this.past.push([{ from: before, to: ws }]);
       if (this.past.length > HISTORY) this.past.shift();
+    } else {
+      const step = this.past.at(-1)!, last = step.at(-1)!;
+      if (last.to === before) last.to = ws; else step.push({ from: before, to: ws });
     }
     this.lastEdit = { key, at: now };
+    this.did(/^(vol|pan)-/.test(key) ? 'mix' : this.held ? this.doing.what : 'edit', this.held ? this.doing.on : this.state.track);
     this.future = [];
     this.commit(ws);
   }
@@ -226,28 +290,41 @@ export class Studio {
     this.commit(ws);
   }
   /** Pendant un glisser, le moteur attend la fin du geste : sinon la piste repartirait à chaque pixel. */
-  beginGesture(): void { this.held = true; }
+  beginGesture(what: Doing = 'edit', on: Id | null = this.state.track): void { this.held = true; this.did(what, on); }
   endGesture(): void { if (!this.held) return; this.held = false; this.projectChanged(); }
 
   private commit(ws: Workspace): void {
     this.set({ ws, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
     this.projectChanged();
     this.scheduleSave();
+    this.room?.changed();
+  }
+  /** Modification venue du salon. Hors de l'historique : on n'annule que son propre travail. */
+  private receive(ws: Workspace): void {
+    this.set({ ws });
+    this.projectChanged(true);
+    this.scheduleSave();
   }
   undo(): void { this.travel(this.past, this.future); }
   redo(): void { this.travel(this.future, this.past); }
-  private travel(from: Workspace[], to: Workspace[]): void {
-    if (this.state.preview || this.state.recording) return;
-    const ws = from.pop();
-    if (!ws) return;
-    to.push(this.state.ws);
+  /** Applique une étape à l'envers. L'étape inverse part de l'état obtenu, qui peut contenir le travail des autres. */
+  private travel(source: Step[], target: Step[]): void {
+    if (this.state.preview || this.state.recording || this.held) return;
+    const step = source.pop();
+    if (!step) return;
     this.lastEdit = { key: '', at: 0 };
+    const before = this.state.ws;
+    let ws = before;
+    try { for (const { from, to } of [...step].reverse()) ws = revert(ws, to, from); } catch { this.notify('info', 'Cette étape ne peut plus être annulée : le projet a changé depuis.'); this.commit(before); return; }
+    target.push([{ from: before, to: ws }]);
     this.commit(ws);
   }
 
-  private projectChanged(): void {
+  /** `later` : regroupe les changements reçus en rafale, pour ne pas relancer une piste à chaque message. */
+  private projectChanged(later = false): void {
     const p = this.project;
-    if (!this.held) this.engine.setProject(p);
+    if (later) this.engineTimer ??= setTimeout(() => { this.engineTimer = undefined; if (!this.held) this.engine.setProject(this.project); }, 200);
+    else if (!this.held) this.engine.setProject(p);
     for (const sha of Object.keys(p.assets)) if (!this.state.assets[sha]) void this.loadAsset(sha);
     const { track, openClip, clips } = this.state;
     const found = openClip ? cmd.findClip(p, openClip)?.clip : undefined;
@@ -260,12 +337,12 @@ export class Studio {
     const { tracks } = this.state.ws.project;
     const names = { audio: 'Audio', instrument: 'Instrument', bus: 'Bus' };
     const n = tracks.filter((t) => t.kind === kind).length + 1;
-    const track = createTrack(kind, `${names[kind]} ${n}`, cmd.nextOrder(tracks), tracks.length % 6);
+    const track = createTrack(kind, `${names[kind]} ${n}`, cmd.nextOrder(tracks), tracks.length % TRACK_COLORS);
     this.edit((p) => cmd.addTrack(p, track));
     this.set({ track: track.id, side: 'track' });
     return track.id;
   }
-  setInstrument(trackId: Id, instrument: Instrument): void { this.stopNotes(); this.edit((p) => cmd.updateTrack(p, trackId, { instrument: { ...instrument, params: { ...instrument.params } } })); }
+  setInstrument(trackId: Id, instrument: Instrument): void { this.stopNotes(); this.edit((p) => cmd.updateTrack(p, trackId, { instrument: { ...instrument, params: { ...instrument.params } } })); this.did('sound', trackId); }
 
   /** Ouvre l'instrument à jouer, sur la piste choisie ou sur la première piste d'instrument. */
   togglePlayPanel(): void {
@@ -317,8 +394,22 @@ export class Studio {
 
   /* --------------------------------------------------------------- médias */
 
+  /** Ferme l'écran de chargement quand chaque son est prêt, ou n'arrivera pas. */
+  private checkOpening(): void {
+    if (!this.state.opening) return;
+    clearTimeout(this.openingTimer);
+    const used = this.state.ws.project.tracks.flatMap((t) => t.clips.flatMap((c) => (c.kind === 'audio' ? [this.state.assets[c.asset]] : [])));
+    // Dans un salon, un son absent ici est en route depuis un autre membre.
+    const coming = this.room ? used.some((a) => a === 'missing') : false;
+    if (!coming && !used.some((a) => !a || a === 'loading')) { this.set({ opening: false }); return; }
+    // Rien ne bouge depuis dix secondes : le studio s'ouvre quand même.
+    this.openingTimer = setTimeout(() => this.skipLoading(), 10_000);
+  }
+  skipLoading(): void { clearTimeout(this.openingTimer); this.set({ opening: false }); }
+  introduce(author: string): void { this.renameSelf(author); this.set({ welcome: false }); }
+
   private async loadAsset(sha: Sha256): Promise<void> {
-    const mark = (s: AssetState) => this.set({ assets: { ...this.state.assets, [sha]: s } });
+    const mark = (s: AssetState) => { this.set({ assets: { ...this.state.assets, [sha]: s } }); this.checkOpening(); };
     mark('loading');
     const bytes = await this.assetStore.get(sha);
     if (!bytes) { mark('missing'); return; }
@@ -341,6 +432,7 @@ export class Studio {
   /** Sur une piste audio, les fichiers se suivent. Sinon, chacun reçoit sa piste et tous commencent à `at`. */
   importFiles(files: Iterable<File>, trackId: Id | null, at: Ticks): Promise<void | undefined> {
     if (this.state.preview) { this.notify('info', 'Pré-écoute en cours. Fusionnez ou quittez le brouillon pour modifier.'); return Promise.resolve(); }
+    this.did('import', trackId);
     return this.run('Import des fichiers', async () => {
       const onto = trackId && cmd.findTrack(this.state.ws.project, trackId)?.kind === 'audio' ? trackId : null;
       // Le préfixe `drag` réunit tous les fichiers en une seule étape d'annulation, quelle que soit la durée du décodage.
@@ -351,6 +443,7 @@ export class Studio {
         const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
         if (!Object.hasOwn(AUDIO_TYPES, ext)) throw new Error(`${file.name} : format non pris en charge. Formats admis : ${Object.keys(AUDIO_TYPES).join(', ')}.`);
         if (file.size > LIMITS.assetBytes) throw new Error(`${file.name} dépasse 512 Mo.`);
+        if (this.room?.active && songBytes(this.state.ws) + file.size > this.room.maxBytes) throw new Error(`${file.name} : la musique dépasserait ${Math.round(this.room.maxBytes / 1048576)} Mo, la limite de ce salon.`);
         const clip = await this.addAudio(new Uint8Array(await file.arrayBuffer()), file.name, ext, onto, start, 0, key);
         added.push(clip.id);
         if (onto) start += secondsToTicks(clip.durationSec, this.state.ws.project.tempo.bpm);
@@ -377,7 +470,7 @@ export class Studio {
     const clean = cleanText(name, 120) || 'prise';
     const title = clean.replace(/\.[^.]+$/, '');
     const { tracks } = this.state.ws.project;
-    const fresh = trackId && cmd.findTrack(this.state.ws.project, trackId)?.kind === 'audio' ? null : createTrack('audio', title.slice(0, 80), cmd.nextOrder(tracks), tracks.length % 6);
+    const fresh = trackId && cmd.findTrack(this.state.ws.project, trackId)?.kind === 'audio' ? null : createTrack('audio', title.slice(0, 80), cmd.nextOrder(tracks), tracks.length % TRACK_COLORS);
     const target = fresh?.id ?? trackId!;
     const offset = roundSec(Math.min(offsetSec, Math.max(0, buffer.duration - 0.01)));
     const clip: AudioClip = {
@@ -445,7 +538,7 @@ export class Studio {
         const pcm = await recorder.stop(Math.max(0, latency));
         recorder.close();
         if (!pcm) throw new Error('Aucun son capté : la prise est trop courte ou l\'entrée est muette.');
-        const n = cmd.findTrack(this.state.ws.project, take.trackId)!.clips.length + 1;
+        const n = (cmd.findTrack(this.state.ws.project, take.trackId)?.clips.length ?? 0) + 1;
         // Tout est gardé dans le fichier ; seul `offsetSec` compense la latence. La correction reste donc modifiable.
         await this.addAudio(encodeWav(pcm.channels, pcm.sampleRate, 'pcm24'), `Prise ${n}.wav`, 'wav', take.trackId, take.start, Math.max(0, latency));
       });
@@ -453,7 +546,9 @@ export class Studio {
       const bar = ticksPerBar(this.state.ws.project.tempo);
       const last = Math.max(end - take.start, ...take.notes.map((n) => n.tick + n.duration));
       const clip: MidiClip = { id: newId('clp'), kind: 'midi', name: 'Prise MIDI', start: take.start, duration: Math.max(1, Math.ceil(last / bar) * bar), muted: false, notes: take.notes };
-      this.edit((p) => cmd.addClip(p, take.trackId, clip));
+      // La piste a pu être supprimée par quelqu'un d'autre pendant la prise.
+      const onto = cmd.findTrack(this.state.ws.project, take.trackId) ? take.trackId : this.addTrack('instrument');
+      this.edit((p) => cmd.addClip(p, onto, clip));
       // L'instrument reste ouvert pour refaire une prise.
       if (this.state.bottom === 'play') this.set({ clips: new Set([clip.id]) }); else this.openPiano(clip.id);
     } else this.notify('info', 'Aucune note reçue. Jouez sur l\'instrument à l\'écran, au clavier de l\'ordinateur ou sur un clavier MIDI.');
@@ -542,10 +637,13 @@ export class Studio {
   private scheduleSave(): void {
     this.set({ saved: 'saving' });
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => void this.save(), 700);
+    // Dans un salon, les changements peuvent se suivre sans pause : l'attente est bornée.
+    this.saveDue ||= Date.now() + 5000;
+    this.saveTimer = setTimeout(() => void this.save(), Math.max(0, Math.min(700, this.saveDue - Date.now())));
   }
   save(): Promise<void> {
     clearTimeout(this.saveTimer);
+    this.saveDue = 0;
     const ws = this.state.ws;
     this.saving = this.saving.then(async () => {
       try {
@@ -570,6 +668,27 @@ export class Studio {
   }
   async newProject(): Promise<void> { await this.save(); this.open({ project: createProject(), annotations: {} }, null); this.addTrack('audio'); }
   async removeProject(id: Id): Promise<void> { await projects.remove(id); }
+
+  /** Sons cités en mémoire, annulations et presse-papiers compris. */
+  private inUse(): Set<Sha256> {
+    const used = new Set(this.clipboard.flatMap((c) => (c.clip.kind === 'audio' ? [c.clip.asset] : [])));
+    const states = [this.state.ws, ...this.state.drafts.map((d) => d.workspace), ...[...this.past, ...this.future].flatMap((s) => s.flatMap((x) => [x.from, x.to]))];
+    for (const ws of states) for (const sha of Object.keys(ws.project.assets)) used.add(sha);
+    return used;
+  }
+  private backup(reason: string): Promise<void> { return backups.save(this.normalized(), reason, this.maxSongBytes(), this.assetStore, this.inUse()); }
+  private maxSongBytes(): number { return this.room?.maxBytes ?? this.state.settings.roomMb * 1048576; }
+  listBackups(): Promise<Backup[]> { return backups.list(); }
+  removeBackup(key: string): Promise<void> { return backups.remove(key, this.assetStore, this.inUse()); }
+  /** Ouvre une copie comme un projet à part : le projet actuel ne change pas. */
+  async openBackup(key: string): Promise<void> {
+    await this.run('Ouverture de la copie', async () => {
+      const ws = await backups.load(key);
+      if (!ws) throw new Error('Copie introuvable sur cet appareil.');
+      await this.save();
+      this.open({ ...ws, project: { ...ws.project, id: createProject().id, name: cleanText(`${ws.project.name} (copie)`, 120) } }, null);
+    });
+  }
 
   /* --------------------------------------------------------------- export */
 
@@ -760,6 +879,13 @@ export class Studio {
     return l ? `${redirectUri()}#gitlab=${encodeURIComponent(`${l.host}|${l.path}|${l.branch}`)}` : null;
   }
   private readShareLink(): void {
+    const code = /^#salon=([\w-]{12,20})$/.exec(location.hash)?.[1];
+    if (code) {
+      history.replaceState(null, '', location.pathname + location.search);
+      // Rien ne part sur le réseau avant l'accord de la personne.
+      try { this.set({ rejoin: { code: formatCode(code), via: 'relay', why: 'link' } }); } catch (e) { this.notify('error', message(e)); }
+      return;
+    }
     const raw = /^#gitlab=(.+)$/.exec(location.hash)?.[1];
     if (!raw) return;
     history.replaceState(null, '', location.pathname + location.search);
@@ -776,6 +902,170 @@ export class Studio {
     this.set({ shared: null });
     try { const remote = await this.api(s.host).getProject(s.path); await this.openRemote(remote, s.branch, s.host); }
     catch (e) { this.notify('error', message(e)); }
+  }
+
+  /* --------------------------------------------------------- salon en direct */
+
+  roomUrl(): string | null { return this.state.room?.via === 'relay' ? `${redirectUri()}#salon=${this.state.room.code}` : null; }
+  createRoom(via: 'relay' | 'gitlab' = 'relay'): Promise<void> { return this.enterRoom('create', newRoomCode(), via); }
+  joinRoom(code: string, via: 'relay' | 'gitlab' = 'relay'): Promise<void> { return this.enterRoom('join', code, via); }
+  async acceptRejoin(): Promise<void> { const r = this.state.rejoin; if (r) await this.enterRoom(r.why === 'back' ? 'resume' : 'join', r.code, r.via); }
+  dismissRejoin(): void { if (this.state.rejoin?.why === 'back') void rooms.close(this.state.ws.project.id); this.set({ rejoin: null }); }
+
+  private async offerRejoin(id: Id): Promise<void> {
+    const r = await rooms.get(id).catch(() => undefined);
+    if (this.state.ws.project.id === id && !this.room && this.state.rejoin?.why !== 'link') this.set({ rejoin: r?.open ? { code: r.code, via: r.via, why: 'back' } : null });
+  }
+
+  private async enterRoom(mode: 'create' | 'join' | 'resume', raw: string, via: 'relay' | 'gitlab'): Promise<void> {
+    let room: LiveRoom | null = null;
+    try {
+      if (this.state.preview) this.previewDraft(null);
+      await this.leaveRoom();
+      const code = formatCode(raw), { settings } = this.state;
+      const relays = parseRelays(settings.relays), ice = this.ice();
+      this.set({ rejoin: null, notice: null, room: { code, via, phase: 'seeking', me: '', members: [], max: settings.roomPeople, maxMb: settings.roomMb } });
+      const secrets = await roomSecrets(code);
+      const box = via === 'relay' ? new RelayMailbox(relays, secrets.topic) : (() => { const l = this.needLink(); return new GitLabMailbox(this.api(l.host), l.upstream?.projectId ?? l.projectId, secrets.topic); })();
+      const mine = (): boolean => this.room === room;
+      room = new LiveRoom(secrets, box, {
+        assets: this.assetStore, partials: idbPartials,
+        name: () => this.author(), workspace: () => this.state.ws,
+        show: (ws) => this.receive(ws),
+        reconcile: (current, signal) => this.reconcile(current, signal),
+        backup: (reason) => this.backup(reason),
+        persist: (base) => this.keepBase(base, code, via),
+        onChange: () => { if (mine()) this.roomChanged(room!, code, via); },
+        onPresence: () => { if (mine()) this.presenceChanged(room!); },
+        onProgress: (transfer) => { this.set({ transfer }); if (transfer) this.checkOpening(); },
+        onAsset: (sha) => { if (this.state.ws.project.assets[sha] && this.state.assets[sha] !== 'ready') void this.loadAsset(sha); },
+        onNotice: (kind, text) => {
+          this.notify(kind, text);
+          // Arrivées et départs s'effacent seuls : personne n'a à les fermer un par un.
+          const { notice } = this.state;
+          if (kind === 'info') setTimeout(() => { if (this.state.notice === notice) this.dismiss(); }, 5000);
+        },
+      }, {
+        connect: () => new PeerLink(ice), maxMembers: settings.roomPeople, maxBytes: settings.roomMb * 1048576,
+        // Le dépôt GitLab est relevé toutes les trois secondes : inutile d'écrire plus souvent.
+        ...(via === 'gitlab' ? { pace: { seek: 12_000, takeover: 25_000, join: 60_000, here: 120_000 } } : {}),
+      });
+      this.room = room;
+      this.roomChanged(room, code, via);
+      this.presenceTimer = setInterval(() => this.showPresence(), 1000);
+      await room.start(mode);
+      // Demande au navigateur de garder les copies quand le disque manque de place.
+      void navigator.storage?.persist?.();
+    } catch (e) {
+      if (this.room === room) this.closeRoom();
+      if (!room || !this.left.has(room)) this.notify('error', message(e));
+    }
+  }
+  private closeRoom(): void {
+    clearInterval(this.presenceTimer);
+    this.room = null;
+    this.state.compare?.answer(null);
+    this.others.set({ members: [], presence: new Map(), clips: new Map() });
+    this.set({ room: null, transfer: null });
+    this.checkOpening();
+  }
+  /** Départ volontaire : la copie est faite avant de fermer les connexions. */
+  async leaveRoom(): Promise<void> {
+    const { room } = this;
+    if (!room) return;
+    this.left.add(room);
+    const id = this.state.ws.project.id;
+    const leaving = room.leave();
+    if (this.room === room) this.closeRoom();
+    await leaving;
+    await this.basing;
+    await rooms.close(id).catch(() => undefined);
+  }
+  renameSelf(author: string): void { this.setSettings({ author }); this.room?.rename(); }
+
+  private roomChanged(room: LiveRoom, code: string, via: 'relay' | 'gitlab'): void {
+    if (room.phase === 'closed') {
+      this.closeRoom();
+      if (!this.left.has(room)) void this.offerRejoin(this.state.ws.project.id);
+      return;
+    }
+    if (room.phase === 'lost' && this.state.room?.phase !== 'lost') this.lostAt = Date.now();
+    this.set({ room: { code, via, phase: room.phase, me: room.me, members: room.members, max: room.maxMembers, maxMb: Math.round(room.maxBytes / 1048576) } });
+    this.presenceChanged(room);
+  }
+  private keepBase(base: Workspace, code: string, via: 'relay' | 'gitlab'): void {
+    // Le projet d'abord : une base plus récente que lui ferait passer le travail des autres pour effacé ici.
+    this.basing = this.basing.then(() => this.save()).then(() => rooms.put({ projectId: base.project.id, code, via, open: true, base, at: Date.now() })).then(() => undefined, (e: unknown) => this.notify('error', message(e)));
+  }
+
+  /** Entrée ou retour dans un salon : choisit l'état de départ. Rien n'est perdu : la version locale est copiée avant tout remplacement. */
+  private async reconcile(room: () => Workspace, signal: AbortSignal): Promise<Workspace | null> {
+    const { id } = room().project;
+    if (id !== this.state.ws.project.id) {
+      await this.save();
+      const local = await projects.load(id).catch(() => null), link = await db.get<RemoteLink>('links', id) ?? null;
+      if (signal.aborted) return null;
+      this.open(local ?? room(), link, true);
+      if (!local) { this.notify('info', `Vous travaillez sur « ${room().project.name} ». Votre projet précédent reste dans Projets.`); return room(); }
+    }
+    await this.basing;
+    const base = (await rooms.get(id).catch(() => undefined))?.base ?? null;
+    if (signal.aborted) return null;
+    // La boucle de lecture est personnelle : elle ne compte pas dans la comparaison.
+    const alike = (a: Workspace, b: Workspace) => sameValue({ ...a, project: { ...a.project, loop: 0, assets: 0 } }, { ...b, project: { ...b.project, loop: 0, assets: 0 } });
+    const mine = this.state.ws;
+    if (alike(mine, room()) || (base && alike(mine, base))) return share(mine, room());
+    await this.backup('Avant de rejoindre le salon');
+    if (signal.aborted) return null;
+    if (base && alike(base, room())) { this.notify('info', 'Vos changements faits hors connexion ont été envoyés au salon.'); return share(room(), { ...mine, project: { ...mine.project, assets: { ...room().project.assets, ...mine.project.assets } } }); }
+    const rows = compareWorkspaces(base, mine, room());
+    const merged = resolveWorkspaces(base, mine, room(), {});
+    // La base peut dater de quelques secondes avant la coupure : si la réunion redonne le salon tel quel, il n'y a rien à demander.
+    if (base && !merged.conflicts.length && alike(merged.workspace, room())) return share(mine, room());
+    if (!rows.length || (base && !merged.conflicts.length && Date.now() - this.lostAt < BLIP_MS)) {
+      if (rows.length) this.notify('info', 'Connexion rétablie. Les changements des deux côtés sont réunis.');
+      return merged.workspace;
+    }
+    const choices = await new Promise<Record<string, Choice> | null>((resolve) => {
+      const answer = (c: Record<string, Choice> | null) => { signal.removeEventListener('abort', cancel); this.set({ compare: null }); resolve(c); };
+      const cancel = () => answer(null);
+      signal.addEventListener('abort', cancel);
+      this.stop();
+      this.skipLoading();
+      this.set({ compare: { rows, hasBase: !!base, answer } });
+    });
+    if (!choices) return null;
+    // Le salon a pu avancer pendant la lecture : le calcul part de son état actuel.
+    const { workspace, conflicts } = resolveWorkspaces(base, mine, room(), choices);
+    this.set({ conflicts });
+    this.notify('info', `Versions raccordées.${conflicts.length ? ' Les prises différentes sont côte à côte, sur des pistes parallèles muettes.' : ''}`);
+    return workspace;
+  }
+
+  /** Endroit du pointeur, donné par l'arrangement ou le piano roll. */
+  pointAt(place: Place | null): void {
+    if (!this.room) return;
+    this.place = place;
+    this.showPresence();
+  }
+  private did(what: Doing, on: Id | null): void { this.doing = { what, on, at: Date.now() }; if (this.room) this.showPresence(); }
+  private showPresence(): void {
+    if (!this.room?.active) return;
+    const s = this.state;
+    const recent = this.held || Date.now() - this.doing.at < 2500;
+    const doing: Doing = document.hidden ? 'away' : s.recording ? 'record' : recent ? this.doing.what : s.playing ? 'listen' : 'idle';
+    const next: Presence = { at: document.hidden ? null : this.place, clips: [...s.clips].slice(0, 50), doing, on: doing === 'record' ? s.track : recent ? this.doing.on : null };
+    if (sameValue(next, this.shown)) return;
+    this.shown = next;
+    this.room.point(next);
+  }
+  private presenceChanged(room: LiveRoom): void {
+    const members = room.members.filter((m) => m.id !== room.me);
+    const presence = new Map(members.flatMap((m) => { const p = room.presence.get(m.id); return p ? [[m.id, p] as const] : []; }));
+    const clips = new Map(members.flatMap((m) => (presence.get(m.id)?.clips ?? []).map((c) => [c, m.color] as const)));
+    const old = this.others.get().clips;
+    const same = old.size === clips.size && [...clips].every(([k, v]) => old.get(k) === v);
+    this.others.set({ members, presence, clips: same ? old : clips });
   }
 
   /* ------------------------------------------------------------------ P2P */
@@ -806,18 +1096,6 @@ export class Studio {
     this.set({ peers: [...this.state.peers, { id, name: 'Connexion', safety: await link.safetyNumber(), sameProject: true, ready: false }] });
     await session.start();
   }
-
-  async openRoom(via: 'tab' | 'gitlab', code = newRoomCode()): Promise<void> {
-    await this.run('Ouverture du salon', async () => {
-      await this.leaveRoom();
-      const topic = await roomTopic(code);
-      const box = via === 'tab' ? new TabMailbox(topic) : (() => { const l = this.needLink(); return new GitLabMailbox(this.api(l.host), l.upstream?.projectId ?? l.projectId, topic); })();
-      this.room = new Room(box, this.ice(), { onPeer: (w, l) => void this.addPeer(w, l), onError: (t) => this.notify('error', t) });
-      await this.room.join(code);
-      this.set({ room: { code, via } });
-    });
-  }
-  async leaveRoom(): Promise<void> { await this.room?.leave(); this.room = null; this.set({ room: null }); }
 
   /** Échange manuel : invitation, réponse, validation. */
   async invite(): Promise<string | undefined> {
@@ -884,6 +1162,8 @@ export class Studio {
     });
   }
 }
+
+const formatCode = (code: string): string => cleanRoomCode(code).replace(/(.{4})(?=.)/g, '$1-');
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} o`;

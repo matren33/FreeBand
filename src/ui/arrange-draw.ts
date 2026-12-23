@@ -4,14 +4,14 @@ import { automationSpec, type ParamSpec } from '../model/params';
 import type { Annotation, AudioClip, AutomationLane, Clip, Id, MidiClip, Project, Track } from '../model/schema';
 import { clipTicks, ticksPerBar, ticksPerBeat, ticksToSeconds } from '../model/time';
 import type { AssetState } from '../state/studio';
-import { formatParam, toUnit } from './controls';
+import { formatPan, formatParam, toUnit } from './controls';
 import { C, FONT, INK, tape } from './theme';
 
 export const RULER_H = 44;
 /** Bande supérieure de la règle : la boucle. */
 export const LOOP_H = 14;
 export const ROW_H = 68;
-export const LANE_H = 60;
+export const LANE_H = 76;
 const NAME_H = 15;
 
 export interface Row { track: Track; y: number; h: number; lane?: { target: string; spec: ParamSpec; y: number } }
@@ -28,12 +28,14 @@ export function layoutRows(tracks: readonly Track[], lanes: Record<Id, string | 
   return { rows, height: y };
 }
 
-export const LANE_PAD = 8;
+export const LANE_PAD = 12;
 export const laneY = (v: number, spec: ParamSpec, top: number): number => top + LANE_PAD + (1 - toUnit(v, spec)) * (LANE_H - 2 * LANE_PAD);
 
 export interface View {
   g: CanvasRenderingContext2D; width: number; height: number; scrollX: number; scrollY: number; pxPerTick: number;
-  project: Project; rows: Row[]; selected: ReadonlySet<Id>; track: Id | null; annotations: Annotation[];
+  project: Project; rows: Row[]; selected: ReadonlySet<Id>; /** Clips choisis par les autres membres du salon, avec leur couleur. */ others: ReadonlyMap<Id, string>; track: Id | null; annotations: Annotation[];
+  /** Pointeur au-dessus d'une courbe : la valeur qu'un clic y poserait. */
+  probe: { track: Id; x: number; y: number; value: number } | null;
   peaks: (sha: string) => Peaks | undefined; asset: (sha: string) => AssetState | undefined;
 }
 
@@ -122,6 +124,8 @@ function drawClip(v: View, c: Clip, track: Track, x: number, y: number, w: numbe
   const note = c.conflict ? (c.conflict.side === 'ours' ? ' (votre prise)' : ' (leur prise)') : state === 'missing' ? ' (média absent)' : state === 'loading' ? ' (chargement)' : state === 'error' ? ' (illisible)' : '';
   if (w > 24) g.fillText(c.name + note, Math.max(x, 0) + 6, y + 8.5);
   g.restore();
+  const other = v.others.get(c.id);
+  if (other) { g.strokeStyle = INK; g.lineWidth = 6; g.strokeRect(x + 1, y + 1, w - 2, h - 2); g.strokeStyle = other; g.lineWidth = 3; g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3); }
   if (v.selected.has(c.id)) { g.strokeStyle = C.text; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, h - 2); }
 }
 
@@ -167,35 +171,70 @@ function drawNotes(v: View, c: MidiClip, x: number, y: number, w: number, h: num
   }
 }
 
+const laneText = (v: number, target: string, spec: ParamSpec): string => (target === 'pan' ? formatPan(v) : formatParam(v, spec));
+
 function drawLane(v: View, lane: AutomationLane | undefined, r: Row, top: number, x: (t: number) => number): void {
   const { g, width } = v;
-  const { spec } = r.lane!;
-  g.fillStyle = 'rgba(0,0,0,.28)';
+  const { spec, target } = r.lane!;
+  g.fillStyle = C.lane;
   g.fillRect(0, top, width, LANE_H);
   const color = tape(r.track.color);
   const points = lane ? sortedPoints(lane) : [];
-  g.strokeStyle = color; g.lineWidth = 1.5;
-  g.globalAlpha = lane && lane.enabled ? 1 : 0.45;
+  const Y = (value: number) => laneY(value, spec, top);
+  const bottom = top + LANE_H - 3;
+
+  // Étiquette pleine, texte sombre sur clair ou l'inverse : lisible sur la grille comme sur la courbe.
+  const tag = (value: number, px: number, py: number, strong: boolean) => {
+    g.font = `600 12px ${FONT}`;
+    const text = laneText(value, target, spec), w = g.measureText(text).width + 10;
+    const left = Math.max(2, Math.min(width - w - 2, px - w / 2));
+    const y = py - 25 >= top + 1 ? py - 25 : Math.min(bottom - 17, py + 8);
+    g.fillStyle = strong ? C.text : C.raised; g.fillRect(left, y, w, 17);
+    g.fillStyle = strong ? INK : C.text; g.fillText(text, left + 5, y + 9);
+    return left + w;
+  };
+
+  // Repère : la valeur neutre, 0 dB ou le centre.
+  const zero = spec.min <= 0 && spec.max >= 0 && spec.scale !== 'log' ? 0 : spec.default;
+  g.fillStyle = C.bar; g.fillRect(0, Math.round(Y(zero)), width, 1);
+
   if (!points.length) {
-    g.fillStyle = C.meta; g.font = `400 12px ${FONT}`;
-    g.fillText('Cliquez pour poser un point', 10, top + LANE_H / 2);
+    const flat = target === 'volume' ? r.track.volumeDb : target === 'pan' ? r.track.pan : null;
+    if (flat !== null) {
+      g.strokeStyle = color; g.lineWidth = 2; g.setLineDash([6, 5]);
+      g.beginPath(); g.moveTo(0, Y(flat)); g.lineTo(width, Y(flat)); g.stroke();
+      g.setLineDash([]);
+      tag(flat, 40, Y(flat), false);
+    }
+    g.fillStyle = C.soft; g.font = `400 12px ${FONT}`;
+    g.fillText('Cliquez pour poser un point', 10, bottom - 9);
   } else {
+    const on = lane!.enabled;
+    g.globalAlpha = on ? 1 : 0.45;
+    g.strokeStyle = color; g.lineWidth = 2;
     g.beginPath();
-    g.moveTo(0, laneY(points[0]!.value, spec, top));
+    g.moveTo(0, Y(points[0]!.value));
     points.forEach((p, i) => {
       const prev = points[i - 1];
-      if (prev?.curve === 'hold') g.lineTo(x(p.tick), laneY(prev.value, spec, top));
-      g.lineTo(x(p.tick), laneY(p.value, spec, top));
+      if (prev?.curve === 'hold') g.lineTo(x(p.tick), Y(prev.value));
+      g.lineTo(x(p.tick), Y(p.value));
     });
-    g.lineTo(width, laneY(points.at(-1)!.value, spec, top));
+    g.lineTo(width, Y(points.at(-1)!.value));
     g.stroke();
     g.fillStyle = color;
     for (const p of points) {
-      const px = x(p.tick), py = laneY(p.value, spec, top);
-      if (p.curve === 'hold') g.fillRect(px - 4, py - 4, 8, 8);
-      else { g.beginPath(); g.arc(px, py, 4, 0, Math.PI * 2); g.fill(); }
+      const px = x(p.tick), py = Y(p.value);
+      if (p.curve === 'hold') g.fillRect(px - 5, py - 5, 10, 10);
+      else { g.beginPath(); g.arc(px, py, 5, 0, Math.PI * 2); g.fill(); }
     }
-    if (points.length === 1) { g.fillStyle = C.soft; g.font = `400 11px ${FONT}`; g.fillText(formatParam(points[0]!.value, spec), x(points[0]!.tick) + 9, laneY(points[0]!.value, spec, top)); }
+    g.globalAlpha = 1;
+    // Des points serrés gardent une étiquette sur deux ou trois ; le survol donne les autres.
+    let free = -Infinity;
+    for (const p of points) {
+      const px = x(p.tick);
+      if (px < -20 || px > width + 20 || px - 34 < free) continue;
+      free = tag(p.value, px, Y(p.value), false);
+    }
   }
-  g.globalAlpha = 1;
+  if (v.probe?.track === r.track.id) tag(v.probe.value, v.probe.x, Y(v.probe.value), true);
 }

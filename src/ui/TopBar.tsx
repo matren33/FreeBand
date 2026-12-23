@@ -4,6 +4,7 @@ import { studio, type SidePanel } from '../state/studio';
 import { Icon } from './icons';
 import { newTrackItems, pickArchive, pickSounds, toggleMenu, useMenuOpen, type MenuList } from './menu';
 import { Field, IconButton, useFrame, useStudio } from './controls';
+import { Members } from './People';
 
 function Position() {
   const bars = useRef<HTMLSpanElement>(null), time = useRef<HTMLSpanElement>(null);
@@ -54,7 +55,7 @@ export function TopBar({ openDialog }: { openDialog: (d: 'export' | 'projects' |
     { label: 'Collaboration', ...(waiting ? { hint: String(waiting) } : {}), items: [
       panel('comments', 'Commentaires', open),
       panel('gitlab', 'GitLab', s.conflicts.length),
-      panel('p2p', 'Échange direct', s.drafts.length),
+      panel('p2p', 'Salon en direct', s.drafts.length),
     ] },
     null,
     { label: 'Exporter…', run: () => openDialog('export') },
@@ -91,9 +92,12 @@ export function TopBar({ openDialog }: { openDialog: (d: 'export' | 'projects' |
         <IconButton icon="undo" label="Annuler (Ctrl+Z)" disabled={!s.canUndo} onClick={() => studio.undo()} />
         <IconButton icon="redo" label="Rétablir (Ctrl+Maj+Z)" disabled={!s.canRedo} onClick={() => studio.redo()} />
       </div>
+      <div class="group end">
+      <Members onClick={() => studio.patch({ side: s.side === 'p2p' ? null : 'p2p' })} />
       <button type="button" class="menu-button" aria-haspopup="menu" aria-expanded={expanded} onClick={(e) => toggleMenu(e.currentTarget, 'Menu', menu())}>
         <Icon name="menu" />Menu{waiting > 0 && <span class="count">{waiting}</span>}
       </button>
+      </div>
     </header>
   );
 }

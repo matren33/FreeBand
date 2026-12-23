@@ -1,8 +1,8 @@
 /** Enveloppe minimale d'IndexedDB. */
 
 const NAME = 'freeband';
-const VERSION = 1;
-export const STORES = ['projects', 'snapshots', 'links', 'assets', 'partials', 'settings'] as const;
+const VERSION = 2;
+export const STORES = ['projects', 'snapshots', 'links', 'assets', 'partials', 'settings', 'backups', 'rooms'] as const;
 export type StoreName = (typeof STORES)[number];
 
 let opening: Promise<IDBDatabase> | null = null;

@@ -27,6 +27,7 @@ export const projects = {
   async remove(id: Id): Promise<void> {
     await db.delete('projects', id);
     await db.delete('links', id);
+    await db.delete('rooms', id);
     for (const s of await db.all<SnapshotRecord>('snapshots')) if (s.projectId === id) await db.delete('snapshots', s.hash);
   },
 };

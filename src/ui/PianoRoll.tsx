@@ -6,6 +6,7 @@ import { snapTicks, ticksPerBar, ticksPerBeat } from '../model/time';
 import { studio } from '../state/studio';
 import { IconButton, useFrame, useStudio } from './controls';
 import { openMenu } from './menu';
+import { Cursors } from './People';
 import { C, FONT, INK, tape } from './theme';
 
 const KEYS_W = 64, ROW = 14, VELOCITY_H = 54, TOP = 20;
@@ -154,11 +155,11 @@ export function PianoRoll({ clipId }: { clipId: string }) {
     if (studio.state.preview) return;
     canvas.current!.setPointerCapture(e.pointerId);
     const key = `drag-note-${++gesture}`;
-    if (p.y > noteAreaH) { drag.current = { kind: 'velocity', key }; studio.beginGesture(); move(e); return; }
+    if (p.y > noteAreaH) { drag.current = { kind: 'velocity', key }; studio.beginGesture('notes', track.id); move(e); return; }
     const note = noteAt(p);
     if (e.altKey) { if (note) commit(clip.notes.filter((n) => n !== note)); return; }
     if (e.ctrlKey || e.metaKey) { drag.current = { kind: 'select', x: p.x, y: p.y, toX: p.x, toY: p.y }; return; }
-    studio.beginGesture();
+    studio.beginGesture('notes', track.id);
     if (note) {
       const ids = picked.has(note.id) ? picked : new Set(e.shiftKey ? [...picked, note.id] : [note.id]);
       setPicked(ids);
@@ -178,6 +179,7 @@ export function PianoRoll({ clipId }: { clipId: string }) {
   };
   const move = (e: PointerEvent) => {
     const d = drag.current, p = locate(e);
+    studio.pointAt(p.x < KEYS_W ? null : { in: 'piano', id: clipId, tick: Math.round(p.tick), y: Math.round((127 - (p.y - TOP + scroller.current!.scrollTop) / ROW) * 100) / 100 });
     if (!d) { const n = p.x > KEYS_W && p.y < noteAreaH ? noteAt(p) : null; canvas.current!.style.cursor = !n ? 'crosshair' : (n.tick + n.duration - p.tick) * pxPerTick < 7 ? 'ew-resize' : 'grab'; return; }
     if (d.kind === 'select') { d.toX = p.x; d.toY = p.y; dirty.current = true; return; }
     const current = cmd.findClip(studio.project, clipId)?.clip as MidiClip;
@@ -272,8 +274,14 @@ export function PianoRoll({ clipId }: { clipId: string }) {
         <div style={{ width: `${width + KEYS_W}px`, height: `${128 * ROW + VELOCITY_H + TOP}px` }}>
           <div class="canvas-holder" style={{ width: `${size.w + KEYS_W}px`, height: `${size.h}px`, left: 0 }}>
             <canvas ref={canvas} role="img" aria-label="Notes du clip. Flèches : déplacer les notes choisies. Suppr : effacer."
-              onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={context} />
+              onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => studio.pointAt(null)} onContextMenu={context} />
             <div class="playhead" ref={head} />
+            <Cursors place="piano" toXY={(at) => {
+              const el = scroller.current;
+              if (!el || at.id !== clipId) return null;
+              const x = KEYS_W + at.tick * pxPerTick - el.scrollLeft, y = TOP + (127 - at.y) * ROW - el.scrollTop;
+              return x < KEYS_W || x > size.w + KEYS_W || y < TOP || y > size.h ? null : { x, y };
+            }} />
           </div>
         </div>
       </div>

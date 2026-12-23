@@ -7,11 +7,13 @@ import { ConfirmDialog, ExportDialog, ProjectsDialog, SettingsDialog } from './D
 import { GitLabPanel } from './GitLabPanel';
 import { ContextMenu, fallbackMenu } from './menu';
 import { Mixer } from './Mixer';
+import { CompareDialog, RoomBanner } from './People';
 import { PeerPanel } from './PeerPanel';
 import { PianoRoll } from './PianoRoll';
 import { PlayPanel } from './PlayPanel';
 import { TopBar } from './TopBar';
 import { TrackPanel } from './TrackPanel';
+import { LoadingScreen, Welcome } from './Welcome';
 
 type DialogName = 'export' | 'projects' | 'settings';
 
@@ -31,12 +33,14 @@ export function App() {
     return () => { removeEventListener('contextmenu', fallbackMenu); removeEventListener('dragover', over); removeEventListener('drop', drop); };
   }, []);
   const close = () => setDialog(null);
-  if (!s.ready) return <p class="boot" role="status">{s.notice?.text ?? 'Ouverture du studio'}</p>;
-  const label = s.side && { track: 'Piste', comments: 'Commentaires', gitlab: 'GitLab', p2p: 'Échange direct' }[s.side];
-  return (
-    <div class={`app${s.side ? ' with-side' : ''}`}>
+  if (!s.ready) return <LoadingScreen />;
+  const covered = s.welcome || s.opening;
+  const label = s.side && { track: 'Piste', comments: 'Commentaires', gitlab: 'GitLab', p2p: 'Salon en direct' }[s.side];
+  return <>
+    <div class={`app${s.side ? ' with-side' : ''}`} inert={covered}>
       <TopBar openDialog={setDialog} />
       <main>
+        <RoomBanner />
         {s.shared && <div class="banner"><p>Ouvrir {s.shared.path} (branche {s.shared.branch}) depuis {s.shared.host} ?</p><button type="button" class="primary" onClick={() => void studio.openShared()}>Ouvrir</button><button type="button" onClick={() => studio.patch({ shared: null })}>Ignorer</button></div>}
         {s.drafts.map((d) => (
           <div class="banner" key={d.peer + d.hash}>
@@ -65,16 +69,18 @@ export function App() {
       </div>}
       <ContextMenu />
       <ConfirmDialog />
+      <CompareDialog />
       {dialog === 'export' && <ExportDialog onClose={close} />}
       {dialog === 'projects' && <ProjectsDialog onClose={close} />}
       {dialog === 'settings' && <SettingsDialog onClose={close} />}
     </div>
-  );
+    {s.welcome ? <Welcome /> : <LoadingScreen />}
+  </>;
 }
 
 function shortcuts(e: KeyboardEvent): void {
   const el = e.target as HTMLElement;
-  if (el.closest('dialog') || el.matches('textarea, select, input:not([type=range]):not([type=checkbox])')) return;
+  if (studio.state.welcome || studio.state.opening || el.closest('dialog') || el.matches('textarea, select, input:not([type=range]):not([type=checkbox])')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   const { loop } = studio.state.ws.project;

@@ -55,9 +55,12 @@ src/p2p/
   protocol.ts         messages et trames
   session.ts          poignée de main, transfert, reprise, brouillons
   webrtc.ts           connexion, codes à copier
-  room.ts             salon chiffré et ses boîtes aux lettres
+  live.ts             salon en direct : hôte, invités, présence, reprise
+  room.ts             code, chiffrement et boîtes aux lettres du rendez-vous
+  mqtt.ts             rendez-vous par des relais MQTT publics
+  transfer.ts         transfert de médias par morceaux, avec reprise
   partials.ts         réceptions partielles
-src/storage/          projets, médias, archive zip
+src/storage/          projets, médias, copies de sécurité, archive zip
 src/state/            magasin observable et contrôleur
 src/ui/               écrans
 ```
@@ -178,7 +181,44 @@ L'API Commits ne crée pas de commit à deux parents. « Fusionner la musique »
 
 La Merge Request devient fusionnable. Rien n'est écrit avant la confirmation. L'opération échoue si la branche source est protégée contre la réécriture.
 
-## Échange direct
+## Salon en direct
+
+### Se trouver
+
+Le code a 12 caractères tirés au hasard, soit 59 bits. PBKDF2 (300 000 tours) en tire une clé AES-GCM et un nom de sujet. Les navigateurs s'échangent leurs offres WebRTC sur ce sujet, chiffrées, par des relais MQTT publics en WebSocket : `broker.emqx.io` et `broker.hivemq.com`, utilisés en même temps. Un relais voit une adresse IP, un nom de sujet et du texte chiffré. La liste se change dans Réglages.
+
+Ensuite tout passe par WebRTC, sans relais.
+
+### Rester d'accord
+
+Les connexions forment une étoile. L'hôte, d'abord la personne qui a créé le salon, donne un ordre unique aux modifications.
+
+```
+invité                          hôte                        autres invités
+|-- join {nom} ----------------->|
+|<-- welcome {état, limites} ----|
+|-- edit {n, ops} -------------->|  range, applique
+|<-- ops {auteur, n, ops} -------|-- ops {auteur, n, ops} ---->|
+|-- have {sha256} -------------->|-- want ... puis have ------>|
+|<-- check {hash} ---------------|-- check {hash} ------------>|
+|-- agree, ou resync ----------->|
+```
+
+- Chacun garde l'état ordonné par l'hôte, et par-dessus ses modifications sans réponse. L'écran réagit donc tout de suite, et tous arrivent au même état. Voir `Replica` dans [live.ts](../src/model/live.ts).
+- Une modification reçue vise un état qui a pu changer. Une cible supprimée est sautée, un clip déplacé à deux endroits n'existe qu'une fois, et le résultat repasse par la validation complète.
+- Toutes les cinq secondes s'il y a eu un changement, l'hôte envoie une empreinte. Un invité qui ne la retrouve pas redemande l'état entier.
+- Les limites de personnes et de taille sont appliquées par l'hôte. Un son refusé reste dans une copie locale de son auteur.
+- Un geste à la souris n'envoie que ses écarts. L'annulation applique l'inverse de son propre changement sur l'état actuel.
+
+### Perdre et retrouver le salon
+
+- L'hôte qui part désigne son successeur. S'il disparaît sans prévenir, les invités le constatent après 12 secondes et le plus ancien prend sa place, avec le même code.
+- Si deux hôtes tiennent le même code, celui qui a le moins de membres rejoint l'autre.
+- La base de comparaison est le dernier état dont les deux côtés ont confirmé l'empreinte. Un hôte isolé ne la fait jamais avancer seul : sinon son travail passerait pour déjà partagé, et serait perdu au retour.
+- Au retour : un seul côté a changé, le raccord est automatique. Les deux ont changé, la [comparaison](../src/model/compare.ts) s'affiche. Après une coupure de moins de 30 secondes sans conflit, la réunion se fait sans question.
+- Une copie est prise à chaque coupure, à chaque départ et avant tout raccord.
+
+## Échange de brouillons
 
 Un seul canal WebRTC fiable et ordonné. Tout contenu est désigné par son SHA-256.
 
@@ -200,15 +240,9 @@ A                                   B
 - **Débit.** L'envoi attend quand le tampon dépasse 1 Mio.
 - **Accès.** Un pair ne peut demander que les contenus proposés dans un brouillon.
 
-Trois moyens de se connecter :
+Connexion par copier-coller d'une invitation et d'une réponse : aucun service de rendez-vous. Un salon en direct peut aussi se trouver par un dépôt GitLab lié, avec les notes chiffrées d'un ticket confidentiel, effacées à la fermeture.
 
-| Moyen | Intermédiaire |
-| --- | --- |
-| Copier-coller d'une invitation et d'une réponse | Votre messagerie |
-| Salon par le dépôt GitLab | Notes chiffrées d'un ticket confidentiel, effacées à la fermeture du salon |
-| Salon entre deux onglets | Aucun |
-
-L'interface `Mailbox` de [room.ts](../src/p2p/room.ts) permet d'ajouter un relais WebSocket. Les serveurs ICE sont réglables. Par défaut, deux serveurs STUN publics (Google et Cloudflare) voient votre adresse IP.
+L'interface `Mailbox` de [room.ts](../src/p2p/room.ts) permet d'ajouter un autre rendez-vous. Les serveurs ICE sont réglables. Par défaut, deux serveurs STUN publics (Google et Cloudflare) voient votre adresse IP.
 
 ## Sécurité
 
@@ -222,7 +256,9 @@ L'interface `Mailbox` de [room.ts](../src/p2p/room.ts) permet d'ajouter un relai
 | Jeton envoyé ailleurs | Lié à l'instance qui l'a émis, en-tête `Authorization` retiré par le navigateur lors d'une redirection vers un autre domaine |
 | Jeton lu sur le disque | `sessionStorage` par défaut. Sur demande : AES-GCM, clé dérivée par PBKDF2 (600 000 tours) |
 | Lien de partage hostile | Aucune requête avant votre accord |
-| Interception du P2P | DTLS, plus un code de sûreté à comparer de vive voix |
+| Interception d'un brouillon | DTLS, plus un code de sûreté à comparer de vive voix |
+| Intrus ou relais malveillant dans un salon | Offres WebRTC chiffrées et authentifiées avec le code. Sans le code, impossible d'en proposer une |
+| Membre malveillant | Chaque modification est validée comme un projet importé. Mais un membre peut tout modifier ou effacer : les copies locales servent à revenir en arrière |
 
 Un script malveillant sur la même origine reste capable de lire un jeton déverrouillé. Aucune application sans serveur ne peut l'empêcher.
 

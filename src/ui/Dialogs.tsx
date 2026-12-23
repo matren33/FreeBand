@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { WavFormat } from '../audio/wav';
+import { parseRelays } from '../p2p/mqtt';
 import { parseIceServers } from '../p2p/webrtc';
-import { studio } from '../state/studio';
+import type { Backup } from '../storage/backups';
+import { formatBytes, studio } from '../state/studio';
 import { useSelect } from '../state/store';
 import { question } from './confirm';
 import type { ProjectEntry } from '../storage/projects';
@@ -49,7 +51,8 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
   const current = useStudio((s) => s.ws.project.id);
   const [list, setList] = useState<ProjectEntry[]>([]), [confirm, setConfirm] = useState<string | null>(null);
   const audio = useRef<HTMLInputElement>(null), zip = useRef<HTMLInputElement>(null);
-  const refresh = () => studio.listProjects().then(setList, (e: Error) => studio.notify('error', e.message));
+  const [copies, setCopies] = useState<Backup[]>([]);
+  const refresh = () => Promise.all([studio.listProjects().then(setList), studio.listBackups().then(setCopies)]).catch((e: Error) => studio.notify('error', e.message));
   useEffect(() => { void studio.save().then(refresh); }, []);
   return (
     <Dialog title="Projets sur cet appareil" onClose={onClose}>
@@ -69,6 +72,18 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
             : <><button type="button" onClick={() => { onClose(); void studio.openLocal(p.id); }}>Ouvrir</button><button type="button" onClick={() => setConfirm(p.id)}>Effacer</button></>)}
         </div></li>
       ))}</ul>
+      {copies.length > 0 && <div class="stack copies">
+        <h3>Copies de sécurité des salons</h3>
+        <p class="meta">Prises quand la connexion coupe et avant de réunir deux versions. Une copie s'ouvre comme un projet à part.</p>
+        <ul class="list compact">{copies.map((c) => (
+          <li key={c.key}><div class="list-head">
+            <span>{c.name}<br /><span class="meta">{c.reason}, {new Date(c.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}, {formatBytes(c.bytes)}</span></span>
+            {confirm === c.key
+              ? <><button type="button" class="danger" onClick={() => void studio.removeBackup(c.key).then(refresh)}>Effacer définitivement</button><button type="button" onClick={() => setConfirm(null)}>Annuler</button></>
+              : <><button type="button" onClick={() => { onClose(); void studio.openBackup(c.key); }}>Ouvrir</button><button type="button" onClick={() => setConfirm(c.key)}>Effacer</button></>}
+          </div></li>
+        ))}</ul>
+      </div>}
     </Dialog>
   );
 }
@@ -76,6 +91,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const settings = useStudio((s) => s.settings);
   const [ice, setIce] = useState(settings.iceJson), [error, setError] = useState('');
+  const [relays, setRelays] = useState(settings.relays), [relayError, setRelayError] = useState('');
   const latency = Math.round(studio.engine.monitoringLatency() * 1000);
   return (
     <Dialog title="Réglages" onClose={onClose}>
@@ -87,7 +103,14 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <h3>GitLab</h3>
         <label class="stack">Taille maximale d'un média dans l'historique Git, en Mo<input type="number" min="0" max="50" step="1" value={settings.inlineLimitMb} onChange={(e) => studio.setSettings({ inlineLimitMb: Math.max(0, Math.min(50, Number(e.currentTarget.value) || 0)) })} /></label>
         <p class="meta">Au-delà, le média part dans le registre de paquets du dépôt et Git ne garde qu'un pointeur.</p>
-        <h3>Échange direct</h3>
+        <h3>Salon en direct</h3>
+        <label class="stack">Relais de rendez-vous (MQTT sur WebSocket), un par ligne<textarea rows={3} spellcheck={false} value={relays} onInput={(e) => {
+          const v = e.currentTarget.value;
+          setRelays(v);
+          try { parseRelays(v); setRelayError(''); studio.setSettings({ relays: v }); } catch (x) { setRelayError(x instanceof Error ? x.message : String(x)); }
+        }} /></label>
+        {relayError && <p class="error">{relayError}</p>}
+        <p class="meta">Ils servent seulement à se trouver. Leurs messages sont chiffrés avec le code du salon ; la musique passe directement entre les navigateurs. Tous les membres doivent partager au moins un relais.</p>
         <label class="stack">Serveurs ICE (STUN et TURN), en JSON<textarea rows={7} spellcheck={false} value={ice} onInput={(e) => {
           const v = e.currentTarget.value;
           setIce(v);

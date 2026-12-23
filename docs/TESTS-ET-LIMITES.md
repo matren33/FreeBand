@@ -2,7 +2,7 @@
 
 ## Tests automatiques
 
-`npm test` : 65 tests, sans navigateur.
+`npm test` : 84 tests, sans navigateur.
 
 | Domaine | Vérifié |
 | --- | --- |
@@ -11,9 +11,13 @@
 | Fusion | Changements indépendants, prises en conflit, notes, suppressions, boucles de bus, convergence de deux pairs |
 | Audio | Justesse et déclin des cordes, en-tête WAV, CRC et pages Ogg, plafond du limiteur, notes programmées une seule fois |
 | GitLab | Envoi, clone, éditions concurrentes, Merge Request réécrite, média altéré, jeton bloqué, PKCE (RFC 7636) |
-| P2P | Transfert, delta, reprise après coupure, corruption, contenu non proposé |
+| Brouillons | Transfert, delta, reprise après coupure, corruption, contenu non proposé |
+| Salon | Convergence de trois personnes qui modifient en même temps, sons relayés, limites, curseurs, changement d'hôte, deux hôtes, hôte isolé, raccord au retour |
+| Copies | Taille bornée par musique, sons communs comptés une fois |
 
-`npm run test:e2e` : 23 essais dans Edge, sur la version de production servie dans un sous-dossier. Lecture et boucle, montage à la souris, dépôt de fichiers audio, menus, instruments joués à l'écran et au clavier, prise sans MIDI, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, commentaire hostile, liaison WebRTC entre deux profils, salon entre onglets, écran de 390 px.
+`npm run test:e2e` : 31 essais dans Edge, sur la version de production servie dans un sous-dossier. Lecture et boucle, montage à la souris, dépôt de fichiers audio, menus, instruments joués à l'écran et au clavier, prise sans MIDI, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, nom demandé à la première visite, écran de chargement, balises de l'aperçu de lien, commentaire hostile, liaison WebRTC entre deux profils, écran de 390 px. Un salon de trois personnes, avec un relais MQTT local : création, code, modifications croisées, curseurs, son partagé, coupure, copie, comparaison, départ de l'hôte, rechargement, lien.
+
+Essayé une fois avec les vrais relais publics, deux navigateurs sur la même machine : salon créé en 0,9 s, rejoint en 1,4 s.
 
 Essayé une fois à la main dans Firefox 162 : démarrage, lecture, export WAV. Lecture anonyme de l'API de GitLab.com : réponse reçue, sans blocage CORS ni CSP.
 
@@ -28,7 +32,10 @@ Ces points n'ont pas été essayés avec un vrai compte ou un vrai appareil.
 | Deux personnes modifient, puis synchronisent | La seconde récupère, fusionne, puis envoie |
 | Fork, Merge Request, « Fusionner la musique » | Branche `backup/…` créée, Merge Request sans conflit |
 | Connexion OAuth, puis attente de plus de deux heures | Jeton renouvelé sans nouvelle connexion |
-| Salon par le dépôt GitLab, sur deux réseaux différents | Connexion en moins de 15 s |
+| Salon entre deux connexions Internet différentes | Connexion en moins de 15 s |
+| Salon par le dépôt GitLab, sur deux réseaux différents | Connexion en moins de 30 s |
+| Salon de six personnes avec un son de 50 Mo | Le son arrive chez tous, les modifications restent fluides |
+| Wi-Fi coupé pendant deux minutes dans un salon, travail des deux côtés | Copie dans Projets, puis comparaison |
 | Réseau d'entreprise ou 4G | Message clair, puis connexion avec un serveur TURN |
 | Couper le réseau pendant un transfert de 50 Mo, reconnecter | Le transfert reprend |
 | Enregistrer un clic en jouant le métronome au casque | Écart inférieur à 10 ms après réglage |
@@ -44,12 +51,16 @@ Ces points n'ont pas été essayés avec un vrai compte ou un vrai appareil.
 
 ## Limites connues
 
-### P2P
+### Salon et échange direct
 
+- Les deux relais publics par défaut sont gratuits et sans garantie. S'ils tombent tous les deux, on ne peut plus entrer dans un salon ; ceux qui y sont restent reliés. Mettez votre propre relais dans Réglages pour vous en passer.
+- Rien n'est stocké en ligne : un salon n'existe que tant qu'une personne y est.
+- L'hôte envoie chaque son à tous. Avec six personnes et une connexion lente, un gros fichier prend du temps.
+- Si deux personnes changent le même réglage au même instant, la dernière reçue par l'hôte gagne.
+- Le salon synchronise le projet, pas le son en direct : on n'entend pas les autres jouer.
 - Sans serveur TURN, la connexion échoue derrière un NAT symétrique ou un pare-feu qui bloque UDP. Un serveur TURN se loue ou s'installe, puis s'ajoute dans les réglages.
 - Chaque pair voit l'adresse IP de l'autre.
 - Les deux pages doivent rester ouvertes. Un téléphone qui met l'onglet en veille coupe la liaison.
-- Les pairs forment un maillage complet : prévu pour deux à cinq personnes.
 - Un média est chargé entier en mémoire. Limite : 512 Mo.
 
 ### GitLab

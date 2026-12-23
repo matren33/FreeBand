@@ -14,6 +14,9 @@ export function createEffect(type: EffectType, order: number, params: Record<str
   return { id: newId('fx'), type, order, enabled: true, params: { ...defaultParams(EFFECT_SPECS[type]), ...params } };
 }
 
+/** Nombre de couleurs de piste proposées. */
+export const TRACK_COLORS = 16;
+
 export function createTrack(kind: TrackKind, name: string, order: number, color: number): Track {
   return {
     id: newId('trk'), name, kind, order, color,
