@@ -10,6 +10,7 @@
 }
 *, ::before, ::after { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
+@supports (height: 100dvh) { html, body, #app { height: 100dvh; } }
 body { background: var(--ground); color: var(--text); overflow: hidden; }
 h1, h2, h3, h4, p, ul { margin: 0; padding: 0; }
 h2 { font-size: 16px; font-weight: 600; }
@@ -89,7 +90,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .corner { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; padding: 0 6px 0 16px; background: var(--panel); color: var(--meta); font-size: 12px; }
 .corner span { flex: 1; }
 .canvas-holder { position: sticky; top: 0; left: var(--headers); overflow: hidden; }
-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+canvas { display: block; width: 100%; height: 100%; touch-action: pan-x pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .playhead { position: absolute; top: 0; left: 0; width: 1px; height: 100%; background: var(--text); pointer-events: none; will-change: transform; }
 .playhead::before { content: ''; position: absolute; top: 14px; left: -4px; border: 4.5px solid transparent; border-top: 7px solid var(--text); }
 .piano .playhead::before { top: 0; }
@@ -306,3 +307,91 @@ dialog .list { margin-top: 14px; }
 }
 
 .header.active .toggle:not([aria-pressed=true]), .strip.active .toggle:not([aria-pressed=true]) { background: var(--hover); }
+
+/* Téléphone : barre du haut à vues, pistes, puis transport sous le pouce. */
+.app.phone { --headers: 132px; --bar: 64px; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); overscroll-behavior: none; }
+.phone button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.phone input:not([type=range], [type=checkbox]), .phone select, .phone textarea { min-height: 40px; font-size: 16px; }
+.phone-top { flex-wrap: nowrap; gap: 6px; padding: calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left)); }
+.phone-top .icon, .phone-top .menu-button { width: 40px; min-height: 40px; padding: 0; justify-content: center; background: none; color: var(--text); }
+.phone-top .menu-button > span:not(.count) { display: none; }
+.phone-top .menu-button { position: relative; }
+.phone-top .menu-button .count { position: absolute; top: 2px; right: 0; }
+.phone-top .menu-button[aria-expanded=true] { background: var(--text); color: #111; }
+.phone-top .icon.alert { color: var(--danger); }
+.phone-top svg { width: 20px; height: 20px; }
+.phone-top .members { padding: 0 2px; min-height: 40px; }
+.phone-top .members .dot:nth-child(n + 3) { display: none; }
+.views { display: flex; padding: 3px; border-radius: 22px; background: var(--raised); }
+.view { display: grid; place-items: center; width: 44px; min-height: 34px; padding: 0; border-radius: 18px; background: none; color: var(--soft); }
+.view[aria-pressed=true], .view[aria-pressed=true]:hover:not(:disabled) { background: var(--text); color: #111; }
+
+.phone main { grid-area: 2 / 1; position: relative; }
+.phone .take { display: none; }
+.phone .menu button { min-height: 42px; font-size: 14px; }
+.phone .corner { padding: 0 8px 0 14px; }
+.phone .corner .position { margin: 0; flex-direction: row-reverse; }
+.phone .corner .position span:first-child { min-width: 0; font-size: 12px; font-weight: 400; color: var(--meta); }
+.phone .corner .position .meta { flex: 1; font-size: 15px; font-weight: 600; color: var(--text); }
+.phone .header { cursor: pointer; }
+.phone .header-main { height: 68px; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 8px; padding: 6px 6px 0 14px; }
+.phone .header .track-icon { grid-row: 1 / 3; width: 24px; height: 24px; }
+.phone .header-buttons { grid-column: 2; gap: 4px; }
+.phone .header .name { min-height: 24px; font-size: 13px; }
+.phone .header .fx { min-height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; font-weight: 600; background: var(--raised); }
+.phone .header.active .fx { background: var(--control); }
+.phone .header .toggle { width: 26px; min-height: 26px; }
+.phone .lane-head { padding: 18px 6px 0 14px; }
+.phone .lane-head select { font-size: 13px; padding: 0 4px; }
+.phone-add { display: flex; align-items: center; justify-content: center; gap: 6px; width: calc(100% - 22px); min-height: 44px; margin: 10px 8px 10px 14px; font-weight: 600; }
+
+.phone-transport { display: flex; align-items: center; justify-content: space-between; min-height: var(--bar); padding: 0 calc(10px + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(10px + env(safe-area-inset-left)); background: var(--panel); border-top: 1px solid var(--line); }
+.phone-transport .icon { width: 44px; min-height: 44px; border-radius: 22px; color: var(--text); }
+.phone-transport .icon[aria-pressed=true]:not(.record), .phone-transport .icon[aria-pressed=true]:not(.record):hover { background: var(--text); color: #111; }
+.phone-transport svg { width: 20px; height: 20px; }
+.phone-transport .icon.record { width: 54px; min-height: 54px; border-radius: 27px; background: none; box-shadow: inset 0 0 0 3px var(--text); }
+.phone-transport .record span { width: 40px; height: 40px; }
+.phone-transport .record[aria-pressed=true] span { width: 20px; height: 20px; border-radius: 4px; background: var(--record); }
+
+.clip-bar { flex: none; display: flex; gap: 2px; overflow-x: auto; padding: 4px 8px; background: var(--raised); scrollbar-width: none; }
+.clip-bar button { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 62px; min-height: 50px; padding: 0 6px; background: none; font-size: 11px; }
+.clip-bar svg { width: 20px; height: 20px; }
+
+.phone .mixer, .phone .piano { position: absolute; inset: 0; z-index: 3; height: auto; border: 0; }
+.phone .play { height: 46dvh; }
+.phone .bottom-head { flex-wrap: wrap; }
+.phone .bottom-head .icon { width: 40px; min-height: 40px; }
+.phone .fader { touch-action: none; }
+.phone aside { grid-area: 2 / 1; position: relative; inset: auto; z-index: 4; padding: 8px 16px 32px; }
+.phone aside .param { min-height: 40px; }
+.phone .toast { bottom: calc(var(--bar) + 14px + env(safe-area-inset-bottom)); width: max-content; }
+.phone input[type=range]:not(.fader) { height: 36px; }
+.phone input[type=range]:not(.fader)::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; border-radius: 11px; }
+.phone input[type=range]:not(.fader)::-moz-range-thumb { width: 22px; height: 22px; border-radius: 11px; }
+
+dialog.sheet { width: 100%; max-width: 560px; max-height: 82dvh; margin: auto auto 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); border: 0; border-radius: 16px 16px 0 0; }
+dialog.sheet > header { position: sticky; top: -14px; z-index: 1; margin: -14px 0 6px; padding: 10px 0 6px; background: var(--panel); }
+.sheet .icon { width: 44px; min-height: 44px; }
+.sheet-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 6px 4px; background: none; text-align: left; font-size: 15px; }
+.sheet-row svg { width: 24px; height: 24px; flex: none; }
+.sheet-row small { display: block; color: var(--meta); font-size: 12px; white-space: normal; }
+.sheet-toggles { display: flex; gap: 6px; margin: 8px 0; }
+.sheet-toggles button { flex: 1; min-height: 44px; font-weight: 600; }
+.sheet-toggles button[aria-pressed=true] { background: var(--text); color: #111; }
+.sheet .mini { font-size: 14px; }
+.sheet .mini > :is(input, select) { flex: 1; }
+
+/* Couché : la hauteur manque, l'instrument prend toute la vue. */
+@media (max-height: 500px) {
+  .app.phone { --bar: 50px; }
+  .phone .play { position: absolute; inset: 0; z-index: 3; height: auto; border: 0; }
+  .phone .bottom-head { flex-wrap: nowrap; padding-block: 2px; }
+  .phone-transport { justify-content: center; gap: 22px; }
+  .phone-transport .icon.record { width: 44px; min-height: 44px; }
+  .phone-transport .record span { width: 32px; height: 32px; }
+  .phone-top { padding-block: 3px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sheet[open] { animation: rise .2s cubic-bezier(.2, .8, .3, 1); }
+  @keyframes rise { from { transform: translateY(40%); opacity: 0; } }
+}

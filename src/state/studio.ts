@@ -11,6 +11,7 @@ import type { MergeRequest, RemoteProject, RemoteUser } from '../gitlab/provider
 import { safeFileName, SyncService, type RemoteLink } from '../gitlab/sync';
 import * as cmd from '../model/commands';
 import { createDemoProject, createProject, createTrack, TRACK_COLORS } from '../model/factory';
+import type { Sound } from '../model/sounds';
 import { newId } from '../model/ids';
 import { workspaceHash } from '../model/hash';
 import { mergeWorkspaces, pruneAssets, type Conflict } from '../model/merge';
@@ -335,11 +336,13 @@ export class Studio {
     if ([...clips].some((id) => !cmd.findClip(p, id))) this.set({ clips: new Set([...clips].filter((id) => cmd.findClip(p, id))) });
   }
 
-  addTrack(kind: TrackKind): Id {
+  /** `sound` : son de départ d'une piste d'instrument, qui lui donne aussi son nom. */
+  addTrack(kind: TrackKind, sound?: Sound): Id {
     const { tracks } = this.state.ws.project;
     const names = { audio: 'Audio', instrument: 'Instrument', bus: 'Bus' };
     const n = tracks.filter((t) => t.kind === kind).length + 1;
-    const track = createTrack(kind, `${names[kind]} ${n}`, cmd.nextOrder(tracks), tracks.length % TRACK_COLORS);
+    const track = createTrack(kind, sound?.name ?? `${names[kind]} ${n}`, cmd.nextOrder(tracks), tracks.length % TRACK_COLORS);
+    if (sound) track.instrument = { ...sound.instrument, params: { ...sound.instrument.params } };
     this.edit((p) => cmd.addTrack(p, track));
     this.set({ track: track.id, side: 'track' });
     return track.id;

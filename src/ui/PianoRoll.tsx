@@ -8,8 +8,9 @@ import { IconButton, useFrame, useStudio } from './controls';
 import { openMenu } from './menu';
 import { Cursors } from './People';
 import { C, FONT, INK, tape } from './theme';
+import { usePhone, useTouch } from './touch';
 
-const KEYS_W = 64, ROW = 14, VELOCITY_H = 54, TOP = 20;
+const KEYS_W = 64, VELOCITY_H = 54, TOP = 20;
 const BLACK = new Set([1, 3, 6, 8, 10]);
 export const DRUMS: Record<number, string> = { 36: 'Grosse c.', 37: 'Rim', 38: 'Caisse cl.', 39: 'Clap', 42: 'Charley f.', 46: 'Charley o.', 41: 'Tom 1', 43: 'Tom 2', 45: 'Tom 3', 47: 'Tom 4', 49: 'Crash', 51: 'Ride' };
 
@@ -26,6 +27,10 @@ export function PianoRoll({ clipId }: { clipId: string }) {
   const drag = useRef<Drag | null>(null);
   const dirty = useRef(true);
   const lastLength = useRef(PPQ / 2);
+  const phone = usePhone();
+  /** Hauteur d'une note : un doigt a besoin de plus de place que la souris. */
+  const ROW = phone ? 24 : 14;
+  const pinched = useRef({ px: 1, tick: 0 });
   const [px, setPx] = useState(52);
   const [size, setSize] = useState({ w: 600, h: 240 });
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -67,6 +72,33 @@ export function PianoRoll({ clipId }: { clipId: string }) {
     const g = cv.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     draw(g, clip, el.scrollLeft, el.scrollTop);
+  });
+
+  const finger = useRef(false);
+  const touch = useTouch(canvas, {
+    grab: (e) => {
+      const p = locate(e), note = noteAt(p);
+      // La vélocité et les notes déjà choisies se saisissent tout de suite ; le reste laisse défiler.
+      if (p.x < KEYS_W || studio.state.preview || !(p.y > noteAreaH || (p.y > TOP && note && picked.has(note.id)))) return false;
+      down(e);
+      return !!drag.current;
+    },
+    tap: (e) => { const p = locate(e); if (p.y > TOP || p.x < KEYS_W) { down(e); up(); } },
+    hold: (e) => {
+      const p = locate(e);
+      if (p.x < KEYS_W || !noteAt(p) || studio.state.preview) { context(e); return false; }
+      down(e);
+      return !!drag.current;
+    },
+    drag: (e) => move(e),
+    drop: () => up(),
+    pinch: (ratio, clientX) => {
+      const el = scroller.current!, anchor = clientX - canvas.current!.getBoundingClientRect().left - KEYS_W;
+      if (ratio === null) { pinched.current = { px, tick: (el.scrollLeft + anchor) / pxPerTick }; return; }
+      const next = Math.min(400, Math.max(12, pinched.current.px * ratio));
+      setPx(next);
+      requestAnimationFrame(() => { el.scrollLeft = (pinched.current.tick * next) / PPQ - anchor; });
+    },
   });
 
   if (!clip || !track) return null;
@@ -163,7 +195,8 @@ export function PianoRoll({ clipId }: { clipId: string }) {
     if (note) {
       const ids = picked.has(note.id) ? picked : new Set(e.shiftKey ? [...picked, note.id] : [note.id]);
       setPicked(ids);
-      const edge = (note.tick + note.duration - p.tick) * pxPerTick < 7;
+      const right = (note.tick + note.duration - p.tick) * pxPerTick;
+      const edge = e.pointerType === 'touch' ? right < Math.min(18, (note.duration * pxPerTick) / 3) : right < 7;
       drag.current = { kind: edge ? 'resize' : 'move', origin: clip.notes.filter((n) => ids.has(n.id)), tick: p.tick, pitch: p.pitch, key };
       void studio.audition(track.id, note.pitch);
       return;
@@ -265,6 +298,7 @@ export function PianoRoll({ clipId }: { clipId: string }) {
       <header class="bottom-head">
         <h2>{clip.name}</h2>
         <span class="meta">{track.name}, {clip.notes.length} notes. Alt + clic efface, Ctrl + glisser sélectionne.</span>
+        {phone && picked.size > 0 && <IconButton icon="trash" label="Effacer les notes choisies" danger onClick={() => { commit(clip.notes.filter((n) => !picked.has(n.id))); setPicked(new Set()); }} />}
         <button type="button" onClick={() => quantize()}>Quantifier</button>
         <IconButton icon="out" label="Dézoomer" onClick={() => setPx(Math.max(12, px / 1.4))} />
         <IconButton icon="in" label="Zoomer" onClick={() => setPx(Math.min(400, px * 1.4))} />
@@ -274,7 +308,9 @@ export function PianoRoll({ clipId }: { clipId: string }) {
         <div style={{ width: `${width + KEYS_W}px`, height: `${128 * ROW + VELOCITY_H + TOP}px` }}>
           <div class="canvas-holder" style={{ width: `${size.w + KEYS_W}px`, height: `${size.h}px`, left: 0 }}>
             <canvas ref={canvas} role="img" aria-label="Notes du clip. Flèches : déplacer les notes choisies. Suppr : effacer."
-              onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => studio.pointAt(null)} onContextMenu={context} />
+              onPointerDown={(e) => { finger.current = touch.down(e); if (!finger.current) down(e); }} onPointerMove={(e) => { if (!touch.move(e)) move(e); }}
+              onPointerUp={(e) => { if (!touch.up(e)) up(); }} onPointerCancel={(e) => { if (!touch.cancel(e)) up(); }}
+              onPointerLeave={() => studio.pointAt(null)} onContextMenu={(e) => { if (finger.current) e.preventDefault(); else context(e); }} />
             <div class="playhead" ref={head} />
             <Cursors place="piano" toXY={(at) => {
               const el = scroller.current;

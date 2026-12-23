@@ -157,7 +157,7 @@ function Player({ track, instrument }: { track: Track; instrument: Instrument })
           <span class="octave">Octave {octave}</span>
           <IconButton icon="plus" label="Une octave plus haut" disabled={octave >= 8} onClick={() => setOctave(octave + 1)} />
         </div>}
-        <button type="button" onClick={() => void studio.toggleRecord()}>{recording ? 'Arrêter la prise' : 'Enregistrer mon jeu'}</button>
+        <button type="button" class="take" onClick={() => void studio.toggleRecord()}>{recording ? 'Arrêter la prise' : 'Enregistrer mon jeu'}</button>
         {midi === null && <button type="button" class="optional" onClick={() => void studio.connectMidi()}>Clavier MIDI</button>}
         <IconButton icon="close" label="Fermer l'instrument" onClick={() => studio.patch({ bottom: null })} />
       </header>

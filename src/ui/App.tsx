@@ -9,9 +9,11 @@ import { ContextMenu, fallbackMenu } from './menu';
 import { Mixer } from './Mixer';
 import { CompareDialog, RoomBanner } from './People';
 import { PeerPanel } from './PeerPanel';
+import { ClipBar, PhoneTop, PhoneTransport, Sheets } from './Phone';
 import { PianoRoll } from './PianoRoll';
 import { PlayPanel } from './PlayPanel';
 import { TopBar } from './TopBar';
+import { usePhone } from './touch';
 import { TrackPanel } from './TrackPanel';
 import { LoadingScreen, Welcome } from './Welcome';
 
@@ -19,6 +21,7 @@ type DialogName = 'export' | 'projects' | 'settings';
 
 export function App() {
   const s = useStudio((x) => x);
+  const phone = usePhone();
   const [dialog, setDialog] = useState<DialogName | null>(null);
   useEffect(() => { addEventListener('keydown', shortcuts); return () => removeEventListener('keydown', shortcuts); }, []);
   useEffect(() => {
@@ -37,8 +40,8 @@ export function App() {
   const covered = s.welcome || s.opening;
   const label = s.side && { track: 'Piste', comments: 'Commentaires', gitlab: 'GitLab', p2p: 'Salon en direct' }[s.side];
   return <>
-    <div class={`app${s.side ? ' with-side' : ''}`} inert={covered}>
-      <TopBar openDialog={setDialog} />
+    <div class={`app${s.side ? ' with-side' : ''}${phone ? ' phone' : ''}`} inert={covered}>
+      {phone ? <PhoneTop openDialog={setDialog} /> : <TopBar openDialog={setDialog} />}
       <main>
         <RoomBanner />
         {s.shared && <div class="banner"><p>Ouvrir {s.shared.path} (branche {s.shared.branch}) depuis {s.shared.host} ?</p><button type="button" class="primary" onClick={() => void studio.openShared()}>Ouvrir</button><button type="button" onClick={() => studio.patch({ shared: null })}>Ignorer</button></div>}
@@ -56,7 +59,9 @@ export function App() {
         {s.bottom === 'mixer' && <Mixer />}
         {s.bottom === 'play' && <PlayPanel />}
         {s.bottom === 'piano' && s.openClip && <PianoRoll clipId={s.openClip} />}
+        {phone && <ClipBar />}
       </main>
+      {phone && <PhoneTransport />}
       {s.side && <aside aria-label={label ?? ''}>
         <div class="aside-close"><IconButton icon="close" label="Fermer le panneau" onClick={() => studio.patch({ side: null })} /></div>
         {s.side === 'track' && <TrackPanel />}
@@ -70,6 +75,7 @@ export function App() {
         {!s.busy && <IconButton icon="close" label="Fermer le message" onClick={() => studio.dismiss()} />}
       </div>}
       <ContextMenu />
+      {phone && <Sheets openDialog={setDialog} />}
       <ConfirmDialog />
       <CompareDialog />
       {dialog === 'export' && <ExportDialog onClose={close} />}

@@ -35,6 +35,8 @@ export interface View {
   g: CanvasRenderingContext2D; width: number; height: number; scrollX: number; scrollY: number; pxPerTick: number;
   project: Project; rows: Row[]; selected: ReadonlySet<Id>; /** Clips choisis par les autres membres du salon, avec leur couleur. */ others: ReadonlyMap<Id, string>; track: Id | null; annotations: Annotation[];
   /** Pointeur au-dessus d'une courbe : la valeur qu'un clic y poserait. */
+  /** Écran tactile : poignées plus grandes, et une autre aide. */
+  touch: boolean;
   probe: { track: Id; x: number; y: number; value: number } | null;
   peaks: (sha: string) => Peaks | undefined; asset: (sha: string) => AssetState | undefined;
 }
@@ -53,8 +55,8 @@ export function drawArrange(v: View): void {
 
   if (height - bottom > 56) {
     g.fillStyle = C.meta;
-    g.fillText('Déposez un son ici pour créer une piste', 16, bottom + 24);
-    g.fillText('Clic droit : menu', 16, bottom + 42);
+    g.fillText(v.touch ? 'Un doigt : défiler. Deux doigts : zoomer.' : 'Déposez un son ici pour créer une piste', 16, bottom + 24);
+    g.fillText(v.touch ? 'Appui long sur un clip : le déplacer.' : 'Clic droit : menu', 16, bottom + 42);
   }
 
   const bar = ticksPerBar(tempo), beat = ticksPerBeat(tempo);
@@ -122,11 +124,14 @@ function drawClip(v: View, c: Clip, track: Track, x: number, y: number, w: numbe
   g.fillStyle = INK;
   g.font = `600 11px ${FONT}`;
   const note = c.conflict ? (c.conflict.side === 'ours' ? ' (votre prise)' : ' (leur prise)') : state === 'missing' ? ' (média absent)' : state === 'loading' ? ' (chargement)' : state === 'error' ? ' (illisible)' : '';
-  if (w > 24) g.fillText(c.name + note, Math.max(x, 0) + 6, y + 8.5);
+  if (w > 24) g.fillText(c.name + note, Math.max(x, 0) + (v.touch && w > 60 && v.selected.has(c.id) ? 18 : 6), y + 8.5);
   g.restore();
   const other = v.others.get(c.id);
   if (other) { g.strokeStyle = INK; g.lineWidth = 6; g.strokeRect(x + 1, y + 1, w - 2, h - 2); g.strokeStyle = other; g.lineWidth = 3; g.strokeRect(x + 1.5, y + 1.5, w - 3, h - 3); }
-  if (v.selected.has(c.id)) { g.strokeStyle = C.text; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, h - 2); }
+  if (v.selected.has(c.id)) { g.strokeStyle = C.text; g.lineWidth = 2; g.strokeRect(x + 1, y + 1, w - 2, h - 2);
+    // Poignées de rognage : visibles, donc saisissables au doigt.
+    if (v.touch && w > 60) for (const left of [x + 1, x + w - 13]) { g.fillStyle = C.text; g.fillRect(left, y + 1, 12, h - 2); g.fillStyle = INK; g.fillRect(left + 4, y + h / 2 - 9, 1.5, 18); g.fillRect(left + 7, y + h / 2 - 9, 1.5, 18); }
+  }
 }
 
 function drawWave(v: View, c: AudioClip, x: number, y: number, w: number, h: number): void {

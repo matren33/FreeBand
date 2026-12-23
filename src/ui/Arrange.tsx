@@ -10,14 +10,21 @@ import { useSelect } from '../state/store';
 import { drawArrange, laneY, LANE_H, LANE_PAD, layoutRows, LOOP_H, ROW_H, RULER_H, type Row } from './arrange-draw';
 import { formatParam, fromUnit, IconButton, Meter, useFrame, useStudio } from './controls';
 import { askRemoveTrack } from './confirm';
-import { TrackIcon } from './icons';
+import { Icon, TrackIcon } from './icons';
 import { newTrackItems, openMenu, pickSounds, trackMenu, type MenuContent } from './menu';
 import { Cursors, personColor } from './People';
+import { openSheet } from './Phone';
 import { tape } from './theme';
+import { Position } from './TopBar';
+import { usePhone, useTouch } from './touch';
+
+/** Largeur saisissable autour d'un bord : 7 px à la souris, un bout de doigt au toucher. */
+const reach = (touch: boolean): number => (touch ? 22 : 7);
+const COARSE = matchMedia('(pointer: coarse)').matches;
 
 type Drag =
   | { kind: 'move'; base: Project; ids: Id[]; grabbed: Clip; trackId: Id; tick: number; moved: boolean }
-  | { kind: 'trim'; base: Project; id: Id; edge: 'start' | 'end' }
+  | { kind: 'trim'; base: Project; id: Id; edge: 'start' | 'end'; /** Écart entre le doigt et le bord saisi : sans lui, le bord sauterait sous le doigt. */ offset: number }
   | { kind: 'fade'; base: Project; clip: AudioClip; side: 'in' | 'out' }
   | { kind: 'point'; base: Project; trackId: Id; lane: AutomationLane; pointId: Id; row: Row }
   | { kind: 'loop'; from: number }
@@ -42,7 +49,11 @@ export function Arrange() {
   const holder = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const head = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ d: Drag; key: string } | null>(null);
+  const drag = useRef<{ d: Drag; key: string; last?: PointerEvent; from: { x: number; y: number } } | null>(null);
+  /** Lecture : la vue suit la tête, sauf si la personne vient de faire défiler ailleurs. */
+  const follow = useRef(true);
+  const pinched = useRef({ px: 1, tick: 0 });
+  const phone = usePhone();
   const dirty = useRef(true);
   const probe = useRef<{ track: Id; x: number; y: number; value: number } | null>(null);
   const [size, setSize] = useState({ w: 800, h: 400 });
@@ -71,7 +82,9 @@ export function Arrange() {
     const el = scroller.current!, cv = canvas.current!;
     const { playing } = studio.state;
     const x = studio.engine.position() * pxPerTick;
-    if (playing && !drag.current && (x > el.scrollLeft + size.w * 0.92 || x < el.scrollLeft)) el.scrollLeft = Math.max(0, x - size.w * 0.08);
+    if (!playing || (x >= el.scrollLeft && x <= el.scrollLeft + size.w * 0.92)) follow.current = true;
+    edgeScroll();
+    if (playing && follow.current && !drag.current && (x > el.scrollLeft + size.w * 0.92 || x < el.scrollLeft)) el.scrollLeft = Math.max(0, x - size.w * 0.08);
     const hx = x - el.scrollLeft;
     head.current!.style.transform = `translateX(${hx}px)`;
     head.current!.style.visibility = hx < -1 || hx > size.w ? 'hidden' : 'visible';
@@ -83,7 +96,7 @@ export function Arrange() {
     const g = cv.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawArrange({
-      g, width: size.w, height: size.h, scrollX: el.scrollLeft, scrollY: el.scrollTop, pxPerTick, project, rows, selected, track, probe: probe.current, others: new Map([...others].map(([id, color]) => [id, personColor({ color })])),
+      g, width: size.w, height: size.h, scrollX: el.scrollLeft, scrollY: el.scrollTop, pxPerTick, project, rows, selected, track, probe: probe.current, touch: phone || COARSE, others: new Map([...others].map(([id, color]) => [id, personColor({ color })])),
       annotations: Object.values(annotations), peaks: (sha) => studio.peaks.get(sha), asset: (sha) => assets[sha],
     });
   });
@@ -97,33 +110,41 @@ export function Arrange() {
   const snap = (tick: number, off: boolean) => snapTicks(tick, off ? 0 : studio.state.snap);
 
   /** Clip et zone visés : les bords servent à rogner, les petits carrés aux fondus. */
-  const hit = (p: ReturnType<typeof locate>): { clip: Clip; zone: 'body' | 'start' | 'end' | 'in' | 'out' } | null => {
+  const hit = (p: ReturnType<typeof locate>, touch = false): { clip: Clip; zone: 'body' | 'start' | 'end' | 'in' | 'out' } | null => {
     if (!p.row || p.y - p.row.y > ROW_H) return null;
     const { bpm } = project.tempo;
     const clip = [...p.row.track.clips].reverse().find((c) => p.tick >= c.start - 2 / pxPerTick && p.tick <= clipEnd(c, bpm) + 2 / pxPerTick);
     if (!clip) return null;
     const left = (p.tick - clip.start) * pxPerTick, right = (clipEnd(clip, bpm) - p.tick) * pxPerTick, top = p.y - p.row.y;
+    // Au doigt, les bords ne se saisissent que sur un clip déjà choisi, assez large pour garder un milieu.
+    if (touch && (!selected.has(clip.id) || left + right <= 60)) return { clip, zone: 'body' };
+    const near = touch ? 14 : 7, edge = reach(touch);
     if (clip.kind === 'audio' && left + right > 40 && top > 14 && top < 28) {
       const px = (sec: number) => secondsToTicks(sec, bpm) * pxPerTick;
-      if (Math.abs(left - Math.max(5, px(clip.fadeInSec))) < 7) return { clip, zone: 'in' };
-      if (Math.abs(right - Math.max(5, px(clip.fadeOutSec))) < 7) return { clip, zone: 'out' };
+      if (Math.abs(left - Math.max(5, px(clip.fadeInSec))) < near) return { clip, zone: 'in' };
+      if (Math.abs(right - Math.max(5, px(clip.fadeOutSec))) < near) return { clip, zone: 'out' };
     }
-    if (left + right > 18) { if (left < 7) return { clip, zone: 'start' }; if (right < 7) return { clip, zone: 'end' }; }
+    if (left + right > 18) { if (left < edge) return { clip, zone: 'start' }; if (right < edge) return { clip, zone: 'end' }; }
     return { clip, zone: 'body' };
   };
 
   const begin = (e: PointerEvent, d: Drag) => {
     canvas.current!.setPointerCapture(e.pointerId);
-    drag.current = { d, key: `drag-${++gesture}` };
+    drag.current = { d, key: `drag-${++gesture}`, from: { x: e.clientX, y: e.clientY } };
     if (d.kind !== 'seek' && d.kind !== 'loop') studio.beginGesture(DOING[d.kind], cmd.findClip(project, 'id' in d ? d.id : 'clip' in d ? d.clip.id : '')?.track.id ?? ('trackId' in d ? d.trackId : null));
   };
 
   const down = (e: PointerEvent) => {
     if (e.button !== 0) return;
     scroller.current!.focus({ preventScroll: true });
-    const p = locate(e);
+    const p = locate(e), touch = e.pointerType === 'touch';
     if (p.py <= RULER_H) {
-      if (p.py <= LOOP_H) { begin(e, { kind: 'loop', from: snap(p.tick, e.altKey) }); return; }
+      const { loop } = project;
+      if (touch) {
+        // La bande de boucle est trop fine pour un doigt : ses deux bouts se saisissent sur toute la hauteur de la règle.
+        const [a, b] = [loop.start, loop.end].map((t) => Math.abs(t - p.tick) * pxPerTick) as [number, number];
+        if (loop.enabled && Math.min(a, b) < 16) { begin(e, { kind: 'loop', from: a < b ? loop.end : loop.start }); return; }
+      } else if (p.py <= LOOP_H) { begin(e, { kind: 'loop', from: snap(p.tick, e.altKey) }); return; }
       const near = Object.values(annotations).find((a) => Math.abs((a.tick - p.tick) * pxPerTick) < 6 && p.py > RULER_H - 12);
       if (near) { studio.seek(near.tick); studio.patch({ side: 'comments' }); return; }
       studio.seek(snap(p.tick, e.altKey));
@@ -136,7 +157,7 @@ export function Arrange() {
     if (row.lane && p.y >= row.lane.y) {
       const { target, spec } = row.lane;
       const lane = row.track.automation.find((l) => l.id === target) ?? { id: target, enabled: true, points: [] };
-      const near = lane.points.find((q) => Math.hypot((q.tick - p.tick) * pxPerTick, laneY(q.value, spec, row.lane!.y) - p.y) < 9);
+      const near = lane.points.find((q) => Math.hypot((q.tick - p.tick) * pxPerTick, laneY(q.value, spec, row.lane!.y) - p.y) < (touch ? 22 : 9));
       studio.patch({ track: row.track.id });
       if (near && e.altKey) { studio.edit((q) => cmd.setAutomation(q, row.track.id, { ...lane, points: lane.points.filter((x) => x !== near) })); return; }
       if (near && e.shiftKey) { studio.edit((q) => cmd.setAutomation(q, row.track.id, { ...lane, points: lane.points.map((x) => (x === near ? { ...x, curve: x.curve === 'hold' ? 'linear' : 'hold' } : x)) })); return; }
@@ -145,14 +166,14 @@ export function Arrange() {
       move(e);
       return;
     }
-    const h = hit(p);
+    const h = hit(p, touch);
     studio.patch({ track: row.track.id });
     if (!h) { studio.patch({ clips: new Set() }); studio.seek(snap(p.tick, e.altKey)); return; }
     const already = selected.has(h.clip.id);
     if (e.shiftKey) { const next = new Set(selected); if (already) next.delete(h.clip.id); else next.add(h.clip.id); studio.patch({ clips: next }); return; }
     if (!already) studio.patch({ clips: new Set([h.clip.id]) });
     if (studio.state.preview) return;
-    if (h.zone === 'start' || h.zone === 'end') begin(e, { kind: 'trim', base, id: h.clip.id, edge: h.zone });
+    if (h.zone === 'start' || h.zone === 'end') begin(e, { kind: 'trim', base, id: h.clip.id, edge: h.zone, offset: p.tick - (h.zone === 'start' ? h.clip.start : clipEnd(h.clip, project.tempo.bpm)) });
     else if ((h.zone === 'in' || h.zone === 'out') && h.clip.kind === 'audio') begin(e, { kind: 'fade', base, clip: h.clip, side: h.zone });
     else begin(e, { kind: 'move', base, ids: already ? [...selected] : [h.clip.id], grabbed: h.clip, trackId: row.track.id, tick: p.tick, moved: false });
   };
@@ -195,6 +216,7 @@ export function Arrange() {
       canvas.current!.style.cursor = !h ? (p.row?.lane && p.y >= p.row.lane.y ? 'crosshair' : 'default') : h.zone === 'body' ? 'grab' : h.zone === 'in' || h.zone === 'out' ? 'pointer' : 'ew-resize';
       return;
     }
+    current.last = e;
     const { d, key } = current;
     const bpm = project.tempo.bpm;
     switch (d.kind) {
@@ -217,7 +239,7 @@ export function Arrange() {
         }, base), key);
         break;
       }
-      case 'trim': studio.editFrom(d.base, (base) => cmd.trimClip(base, d.id, d.edge, snap(p.tick, e.altKey)), key); break;
+      case 'trim': studio.editFrom(d.base, (base) => cmd.trimClip(base, d.id, d.edge, snap(p.tick - d.offset, e.altKey)), key); break;
       case 'fade': {
         const at = ticksToSeconds(p.tick - d.clip.start, bpm);
         const sec = Math.round(Math.min(d.clip.durationSec, Math.max(0, d.side === 'in' ? at : d.clip.durationSec - at)) * 1000) / 1000;
@@ -233,6 +255,19 @@ export function Arrange() {
       }
     }
   };
+  /** Un clip tenu près d'un bord fait avancer la vue : l'écran d'un téléphone ne montre que quelques mesures. */
+  function edgeScroll(): void {
+    const e = drag.current?.last;
+    if (!e || e.pointerType !== 'touch' || !['move', 'trim', 'loop', 'seek'].includes(drag.current!.d.kind)) return;
+    const el = scroller.current!, r = canvas.current!.getBoundingClientRect(), zone = 34;
+    // Seulement si le doigt va vers ce bord : saisir un clip déjà au bord ne fait rien bouger.
+    const pull = (at: number, began: number, from: number, to: number) => (at < from + zone && at < began - 6 ? at - from - zone : at > to - zone && at > began + 6 ? at - to + zone : 0) / 4;
+    const began = drag.current!.from;
+    const dx = pull(e.clientX, began.x, r.left, r.right), dy = drag.current!.d.kind === 'move' ? pull(e.clientY, began.y, r.top + RULER_H, r.bottom) : 0;
+    const before = [el.scrollLeft, el.scrollTop];
+    el.scrollLeft += Math.max(-9, Math.min(9, dx)); el.scrollTop += Math.max(-7, Math.min(7, dy));
+    if (el.scrollLeft !== before[0] || el.scrollTop !== before[1]) move(e);
+  }
   const up = () => { if (drag.current) { drag.current = null; studio.endGesture(); } };
 
   const double = (e: MouseEvent) => {
@@ -243,10 +278,10 @@ export function Arrange() {
     else if (!h && p.row.track.kind === 'instrument') studio.addMidiClip(p.row.track.id, p.tick);
   };
 
-  const zoom = (factor: number, anchorPx: number) => {
+  const zoom = (factor: number, anchorPx: number) => zoomTo(pxPerBeat * factor, (scroller.current!.scrollLeft + anchorPx) / pxPerTick, anchorPx);
+  const zoomTo = (wanted: number, tick: number, anchorPx: number) => {
     const el = scroller.current!;
-    const next = Math.min(400, Math.max(3, pxPerBeat * factor));
-    const tick = (el.scrollLeft + anchorPx) / pxPerTick;
+    const next = Math.min(400, Math.max(3, wanted));
     studio.patch({ pxPerBeat: next });
     requestAnimationFrame(() => { el.scrollLeft = (tick * next) / PPQ - anchorPx; });
   };
@@ -373,28 +408,58 @@ export function Arrange() {
     ] });
   };
 
+  const touch = useTouch(canvas, {
+    grab: (e) => {
+      const p = locate(e);
+      const near = p.row?.lane && p.y >= p.row.lane.y && p.row.track.automation.find((l) => l.id === p.row!.lane!.target)?.points.some((q) => Math.hypot((q.tick - p.tick) * pxPerTick, laneY(q.value, p.row!.lane!.spec, p.row!.lane!.y) - p.y) < 22);
+      const h = hit(p, true);
+      if (p.py > RULER_H && !near && (!h || h.zone === 'body' || studio.state.preview)) return false;
+      down(e);
+      return !!drag.current;
+    },
+    tap: (e, twice) => { if (twice) double(e); else { down(e); up(); } },
+    hold: (e) => {
+      const p = locate(e);
+      if (!hit(p, true) || studio.state.preview) { context(e); return false; }
+      down(e);
+      return !!drag.current;
+    },
+    drag: move,
+    drop: up,
+    pinch: (ratio, clientX) => {
+      const anchor = clientX - canvas.current!.getBoundingClientRect().left;
+      if (ratio === null) pinched.current = { px: pxPerBeat, tick: (scroller.current!.scrollLeft + anchor) / pxPerTick };
+      else zoomTo(pinched.current.px * ratio, pinched.current.tick, anchor);
+    },
+  });
+  const finger = useRef(false);
+
   return (
     <section class="arrange-wrap" aria-label="Arrangement">
-      <div class="arrange" ref={scroller} tabIndex={0} onScroll={() => { dirty.current = true; }} onDragOver={over} onDragLeave={leave} onDrop={drop} onContextMenu={context}>
+      <div class="arrange" ref={scroller} tabIndex={0} onScroll={() => { dirty.current = true; }} onDragOver={over} onDragLeave={leave} onDrop={drop}
+        onContextMenu={(e) => { if (finger.current && e.target === canvas.current) e.preventDefault(); else context(e); }}>
         <div class="arrange-grid" style={{ height: `${RULER_H + height + 120}px` }}>
           <div class="headers">
             <div class="corner" style={{ height: `${RULER_H}px` }}>
-              <span>{project.tracks.length} pistes</span>
-              <IconButton icon="out" label="Dézoomer" onClick={() => zoom(1 / 1.4, size.w / 2)} />
-              <IconButton icon="in" label="Zoomer" onClick={() => zoom(1.4, size.w / 2)} />
+              {phone ? <Position /> : <>
+                <span>{project.tracks.length} pistes</span>
+                <IconButton icon="out" label="Dézoomer" onClick={() => zoom(1 / 1.4, size.w / 2)} />
+                <IconButton icon="in" label="Zoomer" onClick={() => zoom(1.4, size.w / 2)} />
+              </>}
             </div>
-            {rows.map((r) => <Header key={r.track.id} row={r} active={r.track.id === track} />)}
-            <div class="add-track">
+            {rows.map((r) => (phone ? <PhoneHeader key={r.track.id} row={r} active={r.track.id === track} /> : <Header key={r.track.id} row={r} active={r.track.id === track} />))}
+            {phone ? <button type="button" class="phone-add" onClick={() => openSheet('add')}><Icon name="plus" />Piste</button> : <div class="add-track">
               <button type="button" onClick={() => studio.addTrack('audio')}><TrackIcon track={{ kind: 'audio' }} />Audio</button>
               <button type="button" onClick={() => studio.addTrack('instrument')}><TrackIcon track={{ kind: 'instrument' }} />Instrument</button>
               <button type="button" onClick={() => studio.addTrack('bus')}><TrackIcon track={{ kind: 'bus' }} />Bus</button>
               <button type="button" class="wide" title="Importer des fichiers audio sur de nouvelles pistes, à la tête de lecture" onClick={() => pickSounds(null, studio.engine.position())}>Importer un son</button>
-            </div>
+            </div>}
           </div>
           <div style={{ width: `${contentW}px` }}>
             <div class="canvas-holder" ref={holder} style={{ width: `${size.w}px`, height: `${size.h}px` }}>
               <canvas ref={canvas} role="img" aria-label="Arrangement des clips. Les réglages du clip choisi sont dans le panneau Piste."
-                onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { studio.pointAt(null); probe.current = null; dirty.current = true; }} onDblClick={double} />
+                onPointerDown={(e) => { finger.current = touch.down(e); if (!finger.current) down(e); }} onPointerMove={(e) => { if (!touch.move(e)) move(e); }}
+                onPointerUp={(e) => { if (!touch.up(e)) up(); }} onPointerCancel={(e) => { if (e.pointerType === 'touch' && !drag.current) follow.current = false; if (!touch.cancel(e)) up(); }} onPointerLeave={() => { studio.pointAt(null); probe.current = null; dirty.current = true; }} onDblClick={(e) => { if (!finger.current) double(e); }} />
               <div class="playhead" ref={head} />
               <Cursors place="arrange" toXY={toXY} />
               {target && <>
@@ -407,6 +472,28 @@ export function Arrange() {
         </div>
       </div>
     </section>
+  );
+}
+
+/** Téléphone : un appui choisit la piste, un second ouvre ses réglages. */
+function PhoneHeader({ row, active }: { row: Row; active: boolean }) {
+  const t = row.track, color = tape(t.color);
+  const press = () => { if (active) openSheet('track'); else studio.patch({ track: t.id }); };
+  return (
+    <div class={`header${active ? ' active' : ''}`} style={{ height: `${row.h}px` }} onContextMenu={(e) => openMenu(e, trackMenu(t))}>
+      <span class="tape" style={{ background: color }} />
+      <div class="header-main" onClick={press}>
+        <TrackIcon track={t} color={color} />
+        <button type="button" class="name" style={{ color }} aria-label={`${t.name}. ${active ? 'Ouvrir les réglages' : 'Choisir la piste'}`} onClick={(e) => { e.stopPropagation(); press(); }}>{t.name}</button>
+        <div class="header-buttons">
+          <button type="button" class="fx" aria-label={`Effets de ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.patch({ track: t.id, side: 'track' }); }}>{t.effects.length ? `${t.effects.length} Fx` : '+ Fx'}</button>
+          {t.mute && <button type="button" class="toggle" aria-pressed={true} aria-label={`Rétablir ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.edit((p) => cmd.updateTrack(p, t.id, { mute: false })); }}>M</button>}
+          {t.solo && <button type="button" class="toggle" aria-pressed={true} aria-label={`Ne plus isoler ${t.name}`} onClick={(e) => { e.stopPropagation(); studio.edit((p) => cmd.updateTrack(p, t.id, { solo: false })); }}>S</button>}
+        </div>
+        <Meter id={t.id} />
+      </div>
+      {row.lane && <LaneSelect row={row} />}
+    </div>
   );
 }
 
@@ -428,9 +515,16 @@ function Header({ row, active }: { row: Row; active: boolean }) {
         <Meter id={t.id} />
         {recording && <span class="rec-label">Enregistrement</span>}
       </div>
-      {row.lane && (
+      {row.lane && <LaneSelect row={row} />}
+    </div>
+  );
+}
+
+function LaneSelect({ row }: { row: Row }) {
+  const t = row.track;
+  return (
         <div class="lane-head" style={{ height: `${LANE_H}px` }}>
-          <select aria-label="Paramètre automatisé" value={row.lane.target} onChange={(e) => studio.patch({ lanes: { ...studio.state.lanes, [t.id]: e.currentTarget.value } })}>
+          <select aria-label="Paramètre automatisé" value={row.lane!.target} onChange={(e) => studio.patch({ lanes: { ...studio.state.lanes, [t.id]: e.currentTarget.value } })}>
             <option value="volume">Volume</option>
             <option value="pan">Panoramique</option>
             {cmd.sortedEffects(t.effects).map((fx) => (
@@ -440,7 +534,5 @@ function Header({ row, active }: { row: Row; active: boolean }) {
             ))}
           </select>
         </div>
-      )}
-    </div>
   );
 }

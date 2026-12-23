@@ -41,7 +41,8 @@ const browser = await chromium.launch({
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--mute-audio'],
 });
 const person = async (problems, size = { width: 1440, height: 900 }, name = 'Essai') => {
-  const context = await browser.newContext({ viewport: size, permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
+  const { touch = false, ...viewport } = size;
+  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, ...(touch ? { deviceScaleFactor: 2 } : {}), permissions: ['microphone', 'clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   page.on('pageerror', (e) => problems.push(`exception : ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`console : ${m.text()}`); });
@@ -530,6 +531,130 @@ step('garde le menu et le clavier utilisables à 390 px', async () => {
   await b.screenshot({ path: join(out, '12-pads-mobile.png') });
   assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await b.context().close();
+});
+
+});
+
+group('téléphone', (step, open) => {
+let a, cdp, area;
+const at = (x, y) => ({ x: Math.round(x), y: Math.round(y) });
+const send = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((p, id) => ({ ...p, id })) });
+const wait = (ms) => a.waitForTimeout(ms);
+const tap = async (p) => { await send('touchStart', p); await wait(30); await send('touchEnd'); };
+const slide = async (from, to, { hold = 0, steps = 8 } = {}) => {
+  await send('touchStart', from); await wait(hold || 16);
+  for (let i = 1; i <= steps; i++) { await send('touchMove', at(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps)); await wait(16); }
+  await wait(60); await send('touchEnd');
+};
+const scroll = () => a.evaluate(() => { const e = document.querySelector('.arrange'); return [e.scrollLeft, e.scrollTop]; });
+const clips = (name) => a.evaluate((n) => studio.project.tracks.find((t) => t.name === n).clips.map((c) => [c.start, c.duration]).sort((x, y) => x[0] - y[0]), name);
+const row = (i) => area.y + 44 + 68 * i + 34;
+
+step('place les vues en haut, les pistes au milieu et le transport en bas', async () => {
+  a = await open({ width: 390, height: 844, touch: true });
+  cdp = await a.context().newCDPSession(a);
+  await wait(300);
+  area = await a.locator('.arrange canvas').boundingBox();
+  await a.screenshot({ path: join(out, '13-telephone.png') });
+  const [top, bar, rec] = await Promise.all(['.phone-top', '.phone-transport', '.phone-transport .record'].map((q) => a.locator(q).boundingBox()));
+  assert.equal(top.y, 0);
+  assert.ok(Math.abs(bar.y + bar.height - 844) < 1 && Math.abs(rec.x + rec.width / 2 - 195) < 4, JSON.stringify([bar, rec]));
+  assert.ok(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const small = await a.evaluate(() => [...document.querySelectorAll('.phone-top button, .phone-transport button')].map((b) => [b.ariaLabel, b.offsetWidth, b.offsetHeight]).filter(([, w, h]) => w < 40 || h < 34));
+  assert.deepEqual(small, []);
+});
+
+step('défile à un doigt sans rien déplacer, et zoome à deux doigts', async () => {
+  const before = await a.evaluate(() => JSON.stringify(studio.project.tracks));
+  await slide(at(area.x + 220, row(1)), at(area.x + 40, row(1)));
+  await wait(400);
+  assert.ok((await scroll())[0] > 100, String(await scroll()));
+  await slide(at(area.x + 40, row(1)), at(area.x + 250, row(1))); await wait(500);
+  const px = await a.evaluate(() => studio.state.pxPerBeat);
+  await send('touchStart', at(area.x + 90, row(2)), at(area.x + 150, row(2)));
+  for (let i = 1; i <= 6; i++) { await send('touchMove', at(area.x + 90 - i * 8, row(2)), at(area.x + 150 + i * 8, row(2))); await wait(20); }
+  await send('touchEnd'); await wait(100);
+  const after = await a.evaluate(() => studio.state.pxPerBeat);
+  assert.ok(after > px * 2 && after < px * 3.2, `${px} puis ${after}`);
+  assert.equal(await a.evaluate(() => JSON.stringify(studio.project.tracks)), before);
+  await a.evaluate((v) => { studio.patch({ pxPerBeat: v }); document.querySelector('.arrange').scrollLeft = 0; }, px); await wait(80);
+});
+
+step('déplace un clip après un appui long, le rogne par sa poignée', async () => {
+  await a.evaluate(() => { studio.patch({ pxPerBeat: 14 }); document.querySelector('.arrange').scrollLeft = 0; }); await wait(80);
+  const [start, length] = (await clips('Mélodie'))[0];
+  const x = (tick) => area.x + (tick / 960) * 14;
+  assert.equal(start, 960 * 16);
+  await a.evaluate(() => { document.querySelector('.arrange').scrollLeft = 150; }); await wait(80);
+  await slide(at(x(start) - 150 + 60, row(3)), at(x(start) - 150 + 60 - 56, row(3)), { hold: 480 });
+  assert.equal((await clips('Mélodie'))[0][0], start - 960 * 4);
+  await a.waitForSelector('.clip-bar');
+  await a.screenshot({ path: join(out, '14-telephone-clip.png') });
+  // Le début du clip, choisi, se rogne sans attendre.
+  const edge = x(start - 960 * 4) - 150 + 8;
+  await slide(at(edge, row(3)), at(edge + 28, row(3)));
+  const [s2, l2] = (await clips('Mélodie'))[0];
+  assert.equal(s2, start - 960 * 2); assert.equal(l2, length - 960 * 2);
+  await a.click('.phone-transport [aria-label="Annuler"]'); await a.click('.phone-transport [aria-label="Annuler"]');
+  assert.deepEqual((await clips('Mélodie'))[0], [start, length]);
+});
+
+step('choisit un clip d\'un appui, l\'ouvre de deux, et règle une piste depuis son en-tête', async () => {
+  await a.evaluate(() => { document.querySelector('.arrange').scrollLeft = 0; studio.patch({ clips: new Set() }); }); await wait(80);
+  await tap(at(area.x + 80, row(0))); await wait(400);
+  assert.equal(await a.evaluate(() => studio.state.clips.size), 1);
+  const n = (await clips('Batterie')).length;
+  await a.click('.clip-bar button:has-text("Dupliquer")');
+  assert.equal((await clips('Batterie')).length, n + 1);
+  await a.click('.phone-transport [aria-label="Annuler"]');
+  await tap(at(area.x + 80, row(1))); await wait(90); await tap(at(area.x + 80, row(1)));
+  await a.waitForSelector('.piano canvas'); await wait(250);
+  await a.screenshot({ path: join(out, '15-telephone-notes.png') });
+  const notes = () => a.evaluate(() => studio.project.tracks.flatMap((t) => t.clips).find((c) => c.id === studio.state.openClip).notes.length);
+  const k = await notes(), roll = await a.locator('.piano canvas').boundingBox();
+  await slide(at(roll.x + 200, roll.y + 200), at(roll.x + 200, roll.y + 120)); await wait(300);
+  assert.equal(await notes(), k);
+  await tap(at(roll.x + 75, roll.y + 60)); await wait(100);
+  assert.equal(await notes(), k + 1);
+  await a.click('.piano [aria-label="Effacer les notes choisies"]');
+  assert.equal(await notes(), k);
+  await a.click('.views [aria-label="Pistes"]');
+  await a.evaluate(() => studio.patch({ clips: new Set() }));
+  await a.tap('.header .name >> nth=2');
+  assert.equal(await a.locator('dialog.sheet').count(), 0);
+  await a.tap('.header .name >> nth=2');
+  await a.waitForSelector('dialog.sheet:has-text("Clavier")'); await wait(300);
+  await a.screenshot({ path: join(out, '16-telephone-piste.png') });
+  await a.tap('.sheet-toggles button:has-text("Muet")');
+  assert.equal(await a.evaluate(() => studio.project.tracks.find((t) => t.name === 'Clavier').mute), true);
+  await a.tap('dialog.sheet [aria-label="Fermer"]');
+  await a.tap('.header [aria-label="Rétablir Clavier"]');
+  assert.equal(await a.evaluate(() => studio.project.tracks.find((t) => t.name === 'Clavier').mute), false);
+});
+
+step('ajoute une piste, joue l\'instrument, et tient debout comme couché', async () => {
+  await a.locator('.phone-add').scrollIntoViewIfNeeded(); await a.tap('.phone-add');
+  await a.waitForSelector('dialog.sheet'); await wait(300);
+  await a.screenshot({ path: join(out, '17-telephone-ajout.png') });
+  await a.tap('dialog.sheet button:has-text("Guitare acoustique")');
+  assert.deepEqual(await a.evaluate(() => { const t = studio.project.tracks.find((x) => x.id === studio.state.track); return [t.name, t.instrument.type, studio.state.side]; }), ['Guitare acoustique', 'pluck', null]);
+  await a.evaluate(() => studio.togglePlayPanel()); await wait(250);
+  await a.screenshot({ path: join(out, '18-telephone-guitare.png') });
+  await a.tap('.views [aria-label="Mixage"]'); await wait(200);
+  await a.screenshot({ path: join(out, '19-telephone-mixage.png') });
+  await a.tap('.views [aria-label="Réglages du morceau"]'); await wait(300);
+  await a.screenshot({ path: join(out, '20-telephone-morceau.png') });
+  await a.keyboard.press('Escape');
+  await a.tap('.views [aria-label="Pistes"]');
+  await a.tap('.header .fx >> nth=1'); await wait(200);
+  await a.screenshot({ path: join(out, '23-telephone-effets.png') });
+  await a.tap('.views [aria-label="Pistes"]');
+  assert.equal(await a.locator('aside').count(), 0);
+  await a.setViewportSize({ width: 844, height: 390 }); await wait(300);
+  await a.screenshot({ path: join(out, '21-telephone-couche.png') });
+  await a.evaluate(() => studio.togglePlayPanel()); await wait(250);
+  await a.screenshot({ path: join(out, '22-telephone-couche-guitare.png') });
+  assert.ok(await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth && !!document.querySelector('.phone')));
 });
 
 });

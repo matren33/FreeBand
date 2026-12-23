@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ParamSpec } from '../model/params';
 import { studio, type State } from '../state/studio';
 import { useSelect } from '../state/store';
@@ -11,7 +11,8 @@ export const useStudio = <T,>(select: (s: State) => T): T => useSelect(studio.st
 export function useFrame(callback: () => void): void {
   const latest = useRef(callback);
   latest.current = callback;
-  useEffect(() => {
+  // Posé et retiré avec les éléments : quand la disposition change, aucune image ne s'exécute sans eux.
+  useLayoutEffect(() => {
     let id = 0;
     const loop = () => { latest.current(); id = requestAnimationFrame(loop); };
     id = requestAnimationFrame(loop);
