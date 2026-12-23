@@ -2,6 +2,8 @@
 
 Studio multipiste dans le navigateur. Le son est traité sur votre machine, l'historique vit dans un dépôt GitLab, et les brouillons passent directement d'un navigateur à l'autre. Aucun serveur FreeBand n'existe.
 
+Site : <https://matren33.github.io/FreeBand/>
+
 ## Démarrer
 
 ```bash
@@ -21,7 +23,7 @@ Node 22 ou plus récent est nécessaire pour le développement.
 
 `dist/` ne contient que des fichiers statiques, avec des chemins relatifs : le même dossier marche à la racine d'un domaine ou dans un sous-dossier. HTTPS est obligatoire pour le micro, le MIDI et le chiffrement.
 
-- **GitHub Pages** : [.github/workflows/pages.yml](.github/workflows/pages.yml). Dans les réglages du dépôt, choisissez « GitHub Actions » comme source de Pages.
+- **GitHub Pages** : [.github/workflows/pages.yml](.github/workflows/pages.yml). Dans les réglages du dépôt, choisissez « GitHub Actions » comme source de Pages. Avec « Deploy from a branch », GitHub sert le code source au lieu de `dist/`, et la page reste vide.
 - **GitLab Pages** : [.gitlab-ci.yml](.gitlab-ci.yml).
 
 Préférez un domaine dédié. Sur `compte.github.io`, tous vos sites partagent la même origine, donc le même stockage : un autre de vos sites pourrait lire les projets et le jeton de FreeBand.
