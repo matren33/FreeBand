@@ -1,6 +1,8 @@
 import { useRef } from 'preact/hooks';
 import { formatPosition, formatSeconds, SNAP_VALUES, ticksToSeconds } from '../model/time';
 import { studio, type SidePanel } from '../state/studio';
+import { Icon } from './icons';
+import { newTrackItems, pickArchive, pickSounds, toggleMenu, useMenuOpen, type MenuList } from './menu';
 import { Field, IconButton, useFrame, useStudio } from './controls';
 
 function Position() {
@@ -16,12 +18,48 @@ function Position() {
 export function TopBar({ openDialog }: { openDialog: (d: 'export' | 'projects' | 'settings') => void }) {
   const project = useStudio((s) => s.preview?.workspace.project ?? s.ws.project);
   const s = useStudio((x) => x);
-  const side = (id: Exclude<SidePanel, null>, label: string, count = 0) => (
-    <button type="button" class="tab" aria-pressed={s.side === id} onClick={() => studio.patch({ side: s.side === id ? null : id })}>{label}{count > 0 && <span class="count">{count}</span>}</button>
-  );
+  const expanded = useMenuOpen();
+  const panel = (id: Exclude<SidePanel, null>, label: string, count = 0) => ({ label, checked: s.side === id, ...(count ? { hint: String(count) } : {}), run: () => studio.patch({ side: s.side === id ? null : id }) });
+  const bottom = (id: 'mixer', label: string) => ({ label, checked: s.bottom === id, run: () => studio.patch({ bottom: s.bottom === id ? null : id }) });
   const tempo = (p: Partial<typeof project.tempo>) => studio.edit((q) => ({ ...q, tempo: { ...q.tempo, ...p } }));
   const number = (v: string, min: number, max: number, apply: (n: number) => void) => { const n = Number(v.replace(',', '.')); if (Number.isFinite(n)) apply(Math.min(max, Math.max(min, n))); };
   const open = Object.values(s.ws.annotations).filter((a) => !a.resolved).length;
+
+  const waiting = s.conflicts.length + s.drafts.length;
+  const none = !s.clips.size;
+  const menu = (): MenuList => [
+    { label: 'Projet', items: [
+      { label: 'Nouveau projet', run: () => void studio.newProject() },
+      { label: 'Ouvrir un projet…', run: () => openDialog('projects') },
+      null,
+      { label: 'Importer un son…', run: () => pickSounds(null, studio.engine.position()) },
+      { label: 'Importer une archive…', run: pickArchive },
+    ] },
+    { label: 'Édition', items: [
+      { label: 'Annuler', hint: 'Ctrl+Z', disabled: !s.canUndo, run: () => studio.undo() },
+      { label: 'Rétablir', hint: 'Ctrl+Maj+Z', disabled: !s.canRedo, run: () => studio.redo() },
+      null,
+      { label: 'Copier', hint: 'Ctrl+C', disabled: none, run: () => studio.copySelection() },
+      { label: 'Coller', hint: 'Ctrl+V', disabled: !studio.canPaste, run: () => studio.paste() },
+      { label: 'Dupliquer', hint: 'Ctrl+D', disabled: none, run: () => studio.duplicateSelection() },
+      { label: 'Scinder à la tête de lecture', hint: 'S', run: () => studio.splitSelection() },
+      { label: 'Supprimer', hint: 'Suppr', danger: true, disabled: none, run: () => studio.deleteSelection() },
+    ] },
+    { label: 'Pistes', items: newTrackItems() },
+    { label: 'Affichage', items: [
+      panel('track', 'Piste et effets'),
+      bottom('mixer', 'Mixage'),
+      { label: 'Instrument à jouer', hint: 'I', checked: s.bottom === 'play', run: () => studio.togglePlayPanel() },
+    ] },
+    { label: 'Collaboration', ...(waiting ? { hint: String(waiting) } : {}), items: [
+      panel('comments', 'Commentaires', open),
+      panel('gitlab', 'GitLab', s.conflicts.length),
+      panel('p2p', 'Échange direct', s.drafts.length),
+    ] },
+    null,
+    { label: 'Exporter…', run: () => openDialog('export') },
+    { label: 'Réglages…', run: () => openDialog('settings') },
+  ];
 
   return (
     <header class="topbar">
@@ -35,6 +73,7 @@ export function TopBar({ openDialog }: { openDialog: (d: 'export' | 'projects' |
         <IconButton icon="start" label="Retour au début" onClick={() => studio.seek(0)} disabled={s.recording} />
         <IconButton icon={s.playing ? 'stop' : 'play'} label={s.playing ? 'Arrêter (Espace)' : 'Lire (Espace)'} active={s.playing} onClick={() => void studio.togglePlay()} />
         <button type="button" class="icon record" aria-pressed={s.recording} aria-label="Enregistrer (R)" title="Enregistrer sur la piste choisie (R)" disabled={!!s.preview} onClick={() => void studio.toggleRecord()}><span /></button>
+        <IconButton icon="piano" label="Jouer un instrument (I)" active={s.bottom === 'play'} onClick={() => studio.togglePlayPanel()} />
         <IconButton icon="loop" label="Boucle (L)" active={project.loop.enabled} onClick={() => studio.edit((p) => ({ ...p, loop: { ...p.loop, enabled: !p.loop.enabled } }))} />
         <IconButton icon="metronome" label="Métronome (C)" active={s.metronome} onClick={() => studio.setMetronome(!s.metronome)} />
         <Position />
@@ -52,15 +91,9 @@ export function TopBar({ openDialog }: { openDialog: (d: 'export' | 'projects' |
         <IconButton icon="undo" label="Annuler (Ctrl+Z)" disabled={!s.canUndo} onClick={() => studio.undo()} />
         <IconButton icon="redo" label="Rétablir (Ctrl+Maj+Z)" disabled={!s.canRedo} onClick={() => studio.redo()} />
       </div>
-      <nav class="group" aria-label="Panneaux">
-        {side('track', 'Piste')}
-        <button type="button" class="tab" aria-pressed={s.bottom === 'mixer'} onClick={() => studio.patch({ bottom: s.bottom === 'mixer' ? null : 'mixer' })}>Mixage</button>
-        {side('comments', 'Commentaires', open)}
-        {side('gitlab', 'GitLab', s.conflicts.length)}
-        {side('p2p', 'Direct', s.drafts.length)}
-        <button type="button" class="tab" onClick={() => openDialog('settings')}>Réglages</button>
-        <button type="button" class="primary" onClick={() => openDialog('export')}>Exporter</button>
-      </nav>
+      <button type="button" class="menu-button" aria-haspopup="menu" aria-expanded={expanded} onClick={(e) => toggleMenu(e.currentTarget, 'Menu', menu())}>
+        <Icon name="menu" />Menu{waiting > 0 && <span class="count">{waiting}</span>}
+      </button>
     </header>
   );
 }

@@ -2,18 +2,18 @@
 
 ## Tests automatiques
 
-`npm test` : 57 tests, sans navigateur.
+`npm test` : 65 tests, sans navigateur.
 
 | Domaine | Vérifié |
 | --- | --- |
 | Format | Sérialisation indépendante de l'ordre, aller-retour stable, une ligne par note |
 | Validation | Clés inconnues, `__proto__`, extensions, caractères invisibles, chemins de pointeur |
 | Fusion | Changements indépendants, prises en conflit, notes, suppressions, boucles de bus, convergence de deux pairs |
-| Audio | En-tête WAV, CRC et pages Ogg, plafond du limiteur, notes programmées une seule fois |
+| Audio | Justesse et déclin des cordes, en-tête WAV, CRC et pages Ogg, plafond du limiteur, notes programmées une seule fois |
 | GitLab | Envoi, clone, éditions concurrentes, Merge Request réécrite, média altéré, jeton bloqué, PKCE (RFC 7636) |
 | P2P | Transfert, delta, reprise après coupure, corruption, contenu non proposé |
 
-`npm run test:e2e` : 13 essais dans Edge, sur la version de production servie dans un sous-dossier. Lecture et boucle, montage à la souris, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, commentaire hostile, liaison WebRTC entre deux profils, salon entre onglets, écran de 390 px.
+`npm run test:e2e` : 23 essais dans Edge, sur la version de production servie dans un sous-dossier. Lecture et boucle, montage à la souris, dépôt de fichiers audio, menus, instruments joués à l'écran et au clavier, prise sans MIDI, export WAV et Ogg relu, valeurs mesurées des fondus et de l'automation, enregistrement avec un micro simulé, rechargement, commentaire hostile, liaison WebRTC entre deux profils, salon entre onglets, écran de 390 px.
 
 Essayé une fois à la main dans Firefox 162 : démarrage, lecture, export WAV. Lecture anonyme de l'API de GitLab.com : réponse reçue, sans blocage CORS ni CSP.
 

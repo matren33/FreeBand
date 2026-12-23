@@ -33,13 +33,15 @@ src/model/
   merge.ts            fusion à trois voies par entité
   delta.ts            différence et application entre deux états
   commands.ts         opérations d'édition pures
+  sounds.ts           sons prêts à jouer (piano, guitare, basse…)
   routing.ts          bus, solo, boucles de routage
 src/audio/
   engine.ts           transport, boucle, métronome, jeu en direct
   scheduler.ts        notes, clips, fondus et automation dans une fenêtre de temps
   graph.ts            pistes, bus, master
   effects.ts          EQ, compresseur, réverbération, délai, saturation
-  instruments.ts      synthé, clavier FM, batterie
+  instruments.ts      synthé, clavier FM, corde pincée, batterie
+  pluck.ts            modèle de corde de Karplus-Strong
   recorder.ts         micro et ligne
   render.ts           rendu hors ligne, pistes séparées
   wav.ts  ogg.ts      encodeurs

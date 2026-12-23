@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { pluckSamples } from '../../src/audio/pluck';
+import { SOUNDS, soundOf } from '../../src/model/sounds';
 import { muxOggOpus, oggCrc, opusHead } from '../../src/audio/ogg';
 import { fadeGain, notesInRange, tickAt, timeAt } from '../../src/audio/scheduler';
 import { encodeWav } from '../../src/audio/wav';
@@ -92,5 +94,35 @@ describe('planificateur', () => {
   it('calcule les fondus', () => {
     const c = audioClip('c', { durationSec: 4, fadeInSec: 1, fadeOutSec: 2 });
     expect([0, 0.5, 1, 2, 3, 4].map((x) => fadeGain(c, x))).toEqual([0, 0.5, 1, 1, 0.5, 0]);
+  });
+});
+
+describe('corde pincée', () => {
+  const shape = { tone: 0.5, decay: 4, position: 0.18 };
+  /** Fréquence par autocorrélation sur plusieurs périodes, avec un sommet interpolé. */
+  const measure = (x: Float32Array, rate: number, hz: number): number => {
+    const turns = Math.max(1, Math.floor(0.05 * hz)), centre = Math.round((rate / hz) * turns), from = Math.round(rate * 0.1);
+    const at = (lag: number) => { let s = 0; for (let i = from; i < from + 8000; i++) s += x[i]! * x[i + lag]!; return s; };
+    const reach = Math.max(2, Math.floor(rate / hz / 3));
+    let best = centre;
+    for (let l = centre - reach; l <= centre + reach; l++) if (at(l) > at(best)) best = l;
+    const [a, b, c] = [at(best - 1), at(best), at(best + 1)];
+    return (rate * turns) / (best + (a - c) / (2 * (a - 2 * b + c)));
+  };
+  it.each([28, 40, 52, 64, 76, 88])('accorde la note %i à 4 centièmes de demi-ton près', (pitch) => {
+    const hz = 440 * 2 ** ((pitch - 69) / 12);
+    expect(Math.abs(1200 * Math.log2(measure(pluckSamples(48000, hz, shape), 48000, hz) / hz))).toBeLessThan(4);
+  });
+  it('décroît, reste bornée et se répète à l\'identique', () => {
+    const x = pluckSamples(48000, 220, shape);
+    const rms = (s: number) => Math.hypot(...x.subarray(s * 48000, s * 48000 + 4800));
+    expect(Math.max(...[0, 1, 2].map((i) => Math.max(...x.subarray(i * 48000, (i + 1) * 48000).map(Math.abs))))).toBeLessThanOrEqual(1);
+    expect(rms(2)).toBeLessThan(rms(0.1) * 0.3);
+    expect(Math.abs(x.at(-1)!)).toBe(0);
+    expect(pluckSamples(48000, 220, shape)).toEqual(x);
+  });
+  it('reconnaît chaque son de la liste, sans doublon', () => {
+    for (const s of SOUNDS) expect(soundOf(s.instrument)?.name).toBe(s.name);
+    expect(soundOf({ ...SOUNDS[0]!.instrument, params: { ...SOUNDS[0]!.instrument.params, decay: 3.21 } })).toBeUndefined();
   });
 });

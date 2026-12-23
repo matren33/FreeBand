@@ -49,6 +49,12 @@ export function drawArrange(v: View): void {
   const bottom = Math.min(height, RULER_H + Math.max(0, ...v.rows.map((r) => r.y + r.h)) - scrollY);
   for (const r of v.rows) if (r.track.id === v.track) { g.fillStyle = '#191919'; g.fillRect(0, RULER_H + r.y - scrollY, width, r.h); }
 
+  if (height - bottom > 56) {
+    g.fillStyle = C.meta;
+    g.fillText('Déposez un son ici pour créer une piste', 16, bottom + 24);
+    g.fillText('Clic droit : menu', 16, bottom + 42);
+  }
+
   const bar = ticksPerBar(tempo), beat = ticksPerBeat(tempo);
   const barStep = [1, 2, 4, 8, 16, 32, 64].find((n) => n * bar * pxPerTick >= 46) ?? 128;
   const showBeats = beat * pxPerTick >= 14;

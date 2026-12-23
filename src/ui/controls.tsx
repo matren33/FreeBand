@@ -4,6 +4,7 @@ import type { ParamSpec } from '../model/params';
 import { studio, type State } from '../state/studio';
 import { useSelect } from '../state/store';
 import { Icon, type IconName } from './icons';
+import { openMenu } from './menu';
 
 export const useStudio = <T,>(select: (s: State) => T): T => useSelect(studio.store, select);
 
@@ -63,7 +64,8 @@ export function Param({ spec, value, onChange, format }: { spec: ParamSpec; valu
   }
   const text = (format ?? ((v: number) => formatParam(v, spec)))(value);
   return (
-    <label class="param" title="Double-clic : valeur par défaut" onDblClick={() => onChange(spec.default)}>
+    <label class="param" title="Double-clic : valeur par défaut" onDblClick={() => onChange(spec.default)}
+      onContextMenu={(e) => openMenu(e, { title: spec.label, detail: text, items: [{ label: `Valeur par défaut : ${(format ?? ((v: number) => formatParam(v, spec)))(spec.default)}`, hint: 'Double-clic', disabled: value === spec.default, run: () => onChange(spec.default) }] })}>
       <span>{spec.label}</span>
       <input type="range" min="0" max="1" step="0.001" value={toUnit(value, spec)} aria-valuetext={text}
         onInput={(e) => onChange(fromUnit(Number(e.currentTarget.value), spec))} />

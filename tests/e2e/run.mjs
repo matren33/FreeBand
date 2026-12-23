@@ -61,6 +61,12 @@ const importTone = async (page, seconds, name) => {
   await page.waitForFunction((n) => Object.values(studio.project.assets).some((a) => a.name === n) && !studio.state.busy, name);
 };
 
+/** Parcourt le menu principal, sous-menu par sous-menu. */
+const viaMenu = async (page, ...path) => {
+  await page.click('.menu-button');
+  for (const label of path) await page.locator(`.menu button:has-text("${label}")`).last().click();
+};
+
 /** Groupe d'étapes successives sur une même page. */
 const groups = [];
 const group = (name, define) => groups.push({ name, define });
@@ -121,7 +127,7 @@ step('déplace un clip à la souris, en une seule étape d\'annulation', async (
 
 step('exporte un WAV juste : durée, plafond, reproductible', async () => {
   const save = async () => {
-    await a.click('.topbar .primary');
+    await viaMenu(a, 'Exporter…');
     await a.locator('dialog .check input').nth(1).uncheck();
     const [d] = await Promise.all([a.waitForEvent('download'), a.click('dialog button.primary')]);
     const chunks = [];
@@ -142,7 +148,7 @@ step('exporte un WAV juste : durée, plafond, reproductible', async () => {
 });
 
 step('exporte un Ogg Opus relisible, à la bonne longueur', async () => {
-  await a.click('.topbar .primary');
+  await viaMenu(a, 'Exporter…');
   await a.selectOption('dialog select', 'ogg');
   await a.locator('dialog .check input').nth(2).check();
   const [d] = await Promise.all([a.waitForEvent('download'), a.click('dialog button.primary')]);
@@ -165,7 +171,7 @@ step('applique l\'automation de volume et les fondus au rendu', async () => {
       const t = p.tracks.find((x) => x.clips.length);
       return { ...p, master: { ...p.master, limiter: { ...p.master.limiter, enabled: false } }, tracks: p.tracks.map((x) => (x !== t ? x : { ...x, clips: x.clips.map((c) => ({ ...c, fadeInSec: 1 })), automation: [{ id: 'volume', enabled: true, points: [{ id: 'p1', tick: 3840, value: 0, curve: 'linear' }, { id: 'p2', tick: 7680, value: -40, curve: 'linear' }] }] })) };
     }));
-    await b.click('.topbar .primary');
+    await viaMenu(b, 'Exporter…');
     await b.selectOption('dialog select', 'float32');
     await b.locator('dialog .check input').nth(1).uncheck();
     return Promise.all([b.waitForEvent('download'), b.click('dialog button.primary')]);
@@ -207,12 +213,248 @@ step('retrouve le projet et les médias après rechargement', async () => {
 });
 
 step('affiche un commentaire hostile comme du texte', async () => {
-  await a.click('text=Commentaires');
+  await viaMenu(a, 'Collaboration', 'Commentaires');
   await a.fill('aside textarea', '<img src=x onerror="window.pirate=1"><b>gras</b>');
   await a.click('aside form button');
   await a.waitForSelector('aside .text');
   assert.equal(await a.locator('aside .text img, aside .text b').count(), 0);
   assert.equal(await a.evaluate(() => window.pirate), undefined);
+});
+
+});
+
+group('interface', (step, open) => {
+let a;
+/** Lâche des fichiers à un point de la page, comme depuis l'explorateur. */
+const dragFiles = (files, x, y, types = ['dragover', 'drop']) => a.evaluate(({ files, x, y, types }) => {
+  const data = new DataTransfer();
+  for (const f of files) data.items.add(new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name));
+  const results = types.map((type) => document.elementFromPoint(x, y).dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: data })));
+  return results.every((r) => r === false);
+}, { files, x, y, types });
+const wav = (name, seconds, hz) => ({ name, data: tone(seconds, hz).toString('base64') });
+const idle = () => a.waitForFunction(() => !studio.state.busy);
+const audio = () => a.evaluate(() => studio.project.tracks.filter((t) => t.kind === 'audio').sort((x, y) => x.order - y.order).map((t) => ({ id: t.id, name: t.name, clips: t.clips.map((c) => ({ name: c.name, start: c.start, sec: c.durationSec })).sort((x, y) => x.start - y.start) })));
+let box;
+
+step('dépose des sons : pistes neuves, puis piste existante, en une étape d\'annulation', async () => {
+  a = await open();
+  box = await a.locator('.arrange canvas').boundingBox();
+  const beat = 28, below = box.y + 44 + 68 * 5 + 30;
+  assert.ok(await dragFiles([wav('un.wav', 1, 300)], box.x + beat * 4 + 3, below, ['dragover']));
+  await a.waitForSelector('.drop-label:has-text("Nouvelle piste, mesure 2.1")');
+  await a.screenshot({ path: join(out, '4-depot.png') });
+  await dragFiles([wav('un.wav', 1, 300), wav('deux.wav', 2, 500)], box.x + beat * 4 + 3, below);
+  await a.waitForFunction(() => studio.project.tracks.filter((t) => t.kind === 'audio').length === 2); await idle();
+  assert.equal(await a.locator('.drop-label').count(), 0);
+  let t = await audio();
+  assert.deepEqual(t.map((x) => [x.name, x.clips.length, x.clips[0].start]), [['un', 1, 3840], ['deux', 1, 3840]]);
+  await a.keyboard.press('Control+z'); assert.equal((await audio()).length, 0);
+  await a.keyboard.press('Control+Shift+Z'); assert.equal((await audio()).length, 2);
+  // Sur la première piste audio (sixième rang) : les fichiers se suivent, un refus n'arrête pas les autres.
+  await a.evaluate(() => { document.querySelector('.arrange').scrollTop = 0; });
+  await dragFiles([wav('trois.wav', 1, 700), { name: 'notes.txt', data: btoa('x') }, wav('quatre.wav', 1, 900)], box.x + beat * 12, box.y + 44 + 68 * 5 + 30);
+  await a.waitForFunction(() => studio.state.notice?.text.includes('notes.txt')); await idle();
+  t = await audio();
+  assert.equal(t.length, 2);
+  const bpm = await a.evaluate(() => studio.project.tempo.bpm);
+  assert.deepEqual(t[0].clips.map((c) => [c.name, c.start]), [['un', 3840], ['trois', 11520], ['quatre', 11520 + bpm * 16]]);
+  // Sur une piste d'instrument : une nouvelle piste.
+  await dragFiles([wav('cinq.wav', 1, 200)], box.x + 60, box.y + 44 + 30);
+  await a.waitForFunction(() => studio.project.tracks.filter((x) => x.kind === 'audio').length === 3); await idle();
+  // Hors de l'arrangement, la page n'est pas remplacée par le fichier.
+  assert.ok(await dragFiles([wav('six.wav', 1, 250)], 700, 30));
+  await a.waitForFunction(() => studio.project.tracks.filter((x) => x.kind === 'audio').length === 4); await idle();
+});
+
+step('importe par le bouton', async () => {
+  const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.click('text=Importer un son')]);
+  await chooser.setFiles({ name: 'sept.wav', mimeType: 'audio/wav', buffer: tone(1, 330) });
+  await a.waitForFunction(() => studio.project.tracks.some((t) => t.name === 'sept')); await idle();
+  assert.equal(await a.locator('body > input').count(), 0);
+});
+
+step('ouvre un menu propre à l\'élément au clic droit', async () => {
+  await a.evaluate(() => { document.querySelector('.arrange').scrollTop = 0; studio.dismiss(); studio.seek(0); });
+  const menu = a.locator('.menu'), right = (x, y) => a.mouse.click(x, y, { button: 'right' });
+  const clips = () => a.evaluate(() => studio.project.tracks.find((t) => t.name === 'Batterie').clips.length);
+  const n = await clips();
+  await right(box.x + 28 * 4 + 1, box.y + 44 + 40);
+  await menu.waitFor();
+  assert.match(await menu.innerText(), /Rythme A[\s\S]*notes[\s\S]*Scinder ici/);
+  await a.screenshot({ path: join(out, '5-menu.png') });
+  await menu.locator('text=Scinder ici').click();
+  assert.equal(await menu.count(), 0); assert.equal(await clips(), n + 1);
+  await a.keyboard.press('Control+z'); assert.equal(await clips(), n);
+
+  // Le clic qui ferme ne déplace pas la tête de lecture ; Échap ferme aussi.
+  await right(box.x + 200, box.y + 30);
+  assert.match(await menu.innerText(), /Règle/);
+  await a.mouse.click(box.x + 400, box.y + 44 + 68 * 3 + 30);
+  assert.equal(await menu.count(), 0); assert.equal(await a.evaluate(() => studio.engine.position()), 0);
+  await a.click('.header .name >> nth=1', { button: 'right' });
+  assert.match(await menu.innerText(), /Basse[\s\S]*Rendre muette/);
+  await a.keyboard.press('End'); await a.keyboard.press('ArrowUp'); await a.keyboard.press('Escape');
+  assert.equal(await menu.count(), 0);
+
+  await a.click('.param:has-text("Volume")', { button: 'right' });
+  assert.match(await menu.innerText(), /Volume[\s\S]*Valeur par défaut : 0,0 dB/);
+  await a.keyboard.press('Escape');
+  await a.click('.topbar [aria-label^="Métronome"]', { button: 'right' });
+  assert.match(await menu.innerText(), /Métronome \(C\)[\s\S]*Importer un son/);
+  await a.keyboard.press('Escape');
+
+  // Près d'un bord, le menu reste dans la fenêtre.
+  await right(box.x + box.width - 3, box.y + box.height - 3);
+  const m = await menu.boundingBox();
+  assert.ok(m.x >= 0 && m.y >= 0 && m.x + m.width <= 1440 && m.y + m.height <= 900, JSON.stringify(m));
+  await a.keyboard.press('Escape');
+
+  // Un champ de texte garde le menu du navigateur.
+  const native = await a.evaluate(() => document.querySelector('.project-name').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 20 })));
+  assert.equal(native, true); assert.equal(await menu.count(), 0);
+});
+
+step('ouvre le menu des notes dans le piano roll', async () => {
+  await a.evaluate(() => { const t = studio.project.tracks.find((x) => x.name === 'Basse'); studio.openPiano(t.clips[0].id); });
+  const canvas = a.locator('.piano canvas'); await canvas.waitFor(); await a.waitForTimeout(150);
+  const count = () => a.evaluate(() => studio.project.tracks.flatMap((t) => t.clips).find((c) => c.id === studio.state.openClip).notes.length);
+  const n = await count(), b = await canvas.boundingBox();
+  await a.mouse.click(b.x + 300, b.y + 40, { button: 'right' });
+  await a.click('.menu >> text=Ajouter une note ici');
+  assert.equal(await count(), n + 1);
+  await a.mouse.click(b.x + 300, b.y + 40, { button: 'right' });
+  await a.click('.menu >> text=Effacer la note');
+  assert.equal(await count(), n);
+});
+
+});
+
+group('instruments', (step, open) => {
+let a;
+const track = (name) => a.evaluate((n) => studio.project.tracks.find((t) => t.name === n), name);
+const level = async (ms = 250) => a.evaluate(async (ms) => { let m = 0; const end = performance.now() + ms; while (performance.now() < end) { m = Math.max(m, studio.engine.level('master')); await new Promise((r) => setTimeout(r, 15)); } return m; }, ms);
+
+step('range les panneaux dans un seul menu, à la souris et au clavier', async () => {
+  a = await open();
+  assert.equal(await a.locator('.topbar nav, .topbar .tab').count(), 0);
+  await a.click('.menu-button');
+  await a.hover('.menu button:has-text("Collaboration")');
+  await a.waitForSelector('.menu.sub button:has-text("GitLab")');
+  await a.screenshot({ path: join(out, '6-menu-principal.png') });
+  await a.click('.menu.sub button:has-text("GitLab")');
+  assert.equal(await a.evaluate(() => studio.state.side), 'gitlab');
+  assert.equal(await a.locator('.menu').count(), 0);
+  await a.click('.menu-button'); await a.click('.menu-button');
+  assert.equal(await a.locator('.menu').count(), 0);
+  await a.click('.menu-button');
+  for (const k of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight']) { await a.keyboard.press(k); await a.waitForTimeout(40); }
+  assert.match(await a.evaluate(() => document.activeElement.textContent), /Piste et effets/);
+  await a.keyboard.press('ArrowLeft');
+  assert.match(await a.evaluate(() => document.activeElement.textContent), /Affichage/);
+  await a.keyboard.press('Escape');
+  await viaMenu(a, 'Réglages');
+  await a.waitForSelector('dialog'); await a.keyboard.press('Escape');
+});
+
+step('joue du clavier à l\'écran et avec l\'ordinateur', async () => {
+  await a.click('.header .name:has-text("Clavier")');
+  await a.keyboard.press('i');
+  const key = a.locator('.white[data-pitch="60"]'); await key.waitFor();
+  await a.waitForFunction(() => studio.engine.ctx?.state === 'running');
+  assert.ok(await level(100) < 0.001);
+  const b = await key.boundingBox();
+  await a.mouse.move(b.x + b.width / 2, b.y + b.height - 12); await a.mouse.down();
+  assert.ok(await level() > 0.02);
+  assert.deepEqual(await a.evaluate(() => [...studio.keysDown.get().pitches]), [60]);
+  // Glisser vers la touche voisine change de note.
+  await a.mouse.move(b.x + b.width * 1.5, b.y + b.height - 12, { steps: 3 });
+  assert.deepEqual(await a.evaluate(() => [...studio.keysDown.get().pitches]), [62]);
+  await a.screenshot({ path: join(out, '7-clavier.png') });
+  await a.mouse.up();
+  await a.keyboard.down('a'); await a.keyboard.down('d'); await a.keyboard.down('g');
+  assert.deepEqual(await a.evaluate(() => [...studio.keysDown.get().pitches].sort()), [60, 64, 67]);
+  for (const k of ['a', 'd', 'g']) await a.keyboard.up(k);
+  assert.equal(await a.evaluate(() => studio.keysDown.get().pitches.size), 0);
+  // S joue une note au lieu de couper le clip.
+  const clips = (await track('Clavier')).clips.length;
+  await a.keyboard.press('s');
+  assert.equal((await track('Clavier')).clips.length, clips);
+});
+
+step('gratte la guitare et frappe la batterie', async () => {
+  await a.selectOption('.play select', 'Guitare acoustique');
+  assert.equal((await track('Clavier')).instrument.type, 'pluck');
+  const s = await a.locator('.surface').boundingBox();
+  assert.equal(await a.locator('.string').count(), 6);
+  await a.waitForTimeout(600);
+  await a.mouse.move(s.x + 90, s.y + s.height - 6); await a.mouse.down();
+  await a.mouse.move(s.x + 90, s.y + 6, { steps: 24 });
+  assert.equal(await a.evaluate(() => studio.keysDown.get().pitches.size), 6);
+  assert.equal(await a.locator('.fret[style*="background"]').count(), 6);
+  assert.ok(await level() > 0.05);
+  await a.screenshot({ path: join(out, '8-guitare.png') });
+  await a.mouse.up();
+  await a.selectOption('.play select', 'Basse électrique');
+  assert.equal(await a.locator('.string').count(), 4);
+  await a.click('.header .name:has-text("Batterie")');
+  assert.equal(await a.locator('.pad').count(), 12);
+  await a.waitForTimeout(700);
+  await a.locator('.pad').first().click();
+  assert.ok(await level() > 0.05);
+  await a.screenshot({ path: join(out, '9-batterie.png') });
+});
+
+step('enregistre le jeu sans clavier MIDI', async () => {
+  await a.evaluate(() => { studio.setSettings({ countIn: 1 }); studio.edit((p) => ({ ...p, tempo: { ...p.tempo, bpm: 240 } })); });
+  await a.click('.header .name:has-text("Mélodie")');
+  const before = (await track('Mélodie')).clips.map((c) => c.id);
+  await a.click('text=Enregistrer mon jeu');
+  await a.waitForFunction(() => studio.state.recording);
+  // Pendant le décompte : ne compte pas.
+  await a.keyboard.press('a');
+  await a.waitForFunction(() => studio.engine.position() > 400);
+  await a.keyboard.down('d'); await a.waitForTimeout(200); await a.keyboard.up('d');
+  await a.waitForTimeout(100);
+  await a.keyboard.press('g');
+  await a.click('text=Arrêter la prise');
+  const take = (await track('Mélodie')).clips.find((c) => !before.includes(c.id));
+  const base = await a.evaluate(() => Number(document.querySelector('.octave').textContent.slice(7)) * 12 + 12);
+  assert.deepEqual(take.notes.sort((x, y) => x.tick - y.tick).map((n) => n.pitch), [base + 4, base + 7]);
+  assert.ok(take.notes.some((n) => n.duration > 300), JSON.stringify(take.notes));
+  assert.equal(await a.evaluate(() => studio.state.bottom), 'play');
+});
+
+step('demande avant de supprimer une piste', async () => {
+  const count = () => a.evaluate(() => studio.project.tracks.length);
+  await a.evaluate(() => studio.patch({ side: 'track' }));
+  const n = await count();
+  await a.click('aside [aria-label="Supprimer la piste"]');
+  await a.waitForSelector('dialog:has-text("Voulez-vous vraiment supprimer la piste « Mélodie »")');
+  await a.screenshot({ path: join(out, '10-supprimer.png') });
+  await a.click('dialog >> text=Garder');
+  assert.equal(await count(), n);
+  await a.click('.header .name:has-text("Mélodie")', { button: 'right' });
+  await a.click('.menu >> text=Supprimer la piste');
+  assert.equal(await count(), n);
+  await a.click('dialog .destroy');
+  assert.equal(await count(), n - 1);
+  await a.keyboard.press('Control+z');
+  assert.equal(await count(), n);
+});
+
+step('garde le menu et le clavier utilisables à 390 px', async () => {
+  const b = await open({ width: 390, height: 844 });
+  await b.evaluate(() => studio.patch({ side: null }));
+  await b.click('.menu-button'); await b.click('.menu button:has-text("Affichage")');
+  await b.screenshot({ path: join(out, '11-menu-mobile.png') });
+  await b.click('.menu.sub button:has-text("Instrument à jouer")');
+  await b.waitForTimeout(200);
+  await b.evaluate(() => studio.patch({ track: studio.project.tracks.find((t) => t.name === 'Clavier').id }));
+  await b.waitForTimeout(150);
+  await b.screenshot({ path: join(out, '12-pads-mobile.png') });
+  assert.ok(await b.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await b.context().close();
 });
 
 });
@@ -224,7 +466,7 @@ step('relie deux navigateurs en WebRTC, transfère les médias, puis un delta', 
   a = await open();
   await importTone(a, 3, 'la440.wav');
   const b = await open();
-  await a.click('.tab:has-text("Direct")'); await b.click('.tab:has-text("Direct")');
+  for (const p of [a, b]) await viaMenu(p, 'Collaboration', 'Échange direct');
   for (const [p, name] of [[a, 'Alix'], [b, 'Bo']]) { await p.fill('aside [aria-label="Votre nom"]', name); await p.keyboard.press('Enter'); await p.click('text=Connexion par copier-coller'); }
   await a.click('text=Créer une invitation');
   const offer = await a.locator('aside textarea[readonly]').inputValue({ timeout: 15000 });

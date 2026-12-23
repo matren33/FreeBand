@@ -1,4 +1,5 @@
 import type { Instrument } from '../model/schema';
+import { pluckSamples } from './pluck';
 import { onVoiceEnd, seededRandom } from './util';
 
 /** Une voix en cours. `release` suit l'enveloppe ; `kill` coupe en 5 ms (arrêt du transport). */
@@ -98,6 +99,34 @@ function keys(ctx: BaseAudioContext, out: AudioNode, p: Record<string, number>, 
   return voice(ctx, envelope(amp.gain, when, 0.32 * v, 0.003, p.decay! * 1.5, 0, p.release!), [carrier, mod], [carrier, mod, depth, amp]);
 }
 
+const stringCache = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
+function stringBuffer(ctx: BaseAudioContext, pitch: number, p: Record<string, number>): AudioBuffer {
+  let cache = stringCache.get(ctx);
+  if (!cache) stringCache.set(ctx, (cache = new Map()));
+  const key = [pitch, p.tone, p.decay, p.position].join('|');
+  let b = cache.get(key);
+  if (!b) {
+    const samples = pluckSamples(ctx.sampleRate, midiToHz(pitch), { tone: p.tone!, decay: p.decay!, position: p.position! });
+    b = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+    b.copyToChannel(samples, 0);
+    if (cache.size >= 64) cache.clear();
+    cache.set(key, b);
+  }
+  return b;
+}
+
+function pluck(ctx: BaseAudioContext, out: AudioNode, p: Record<string, number>, pitch: number, velocity: number, when: number): Voice {
+  const source = ctx.createBufferSource(), touch = ctx.createBiquadFilter(), body = ctx.createBiquadFilter(), amp = ctx.createGain();
+  source.buffer = stringBuffer(ctx, pitch, p);
+  const v = velocityGain(velocity);
+  // Une corde jouée doucement est aussi plus sourde.
+  touch.type = 'lowpass'; touch.frequency.value = 1400 + 13000 * v; touch.Q.value = 0.5;
+  body.type = 'peaking'; body.frequency.value = 190; body.Q.value = 0.9; body.gain.value = 9 * p.body!;
+  source.connect(touch).connect(body).connect(amp).connect(out);
+  source.start(when);
+  return voice(ctx, envelope(amp.gain, when, 0.42 * v, 0.001, 1, 1, p.release!), [source], [source, touch, body, amp]);
+}
+
 /** Percussions : durée propre, le relâchement de la note n'a pas d'effet. */
 function drums(ctx: BaseAudioContext, out: AudioNode, p: Record<string, number>, pitch: number, velocity: number, when: number): Voice {
   const v = velocityGain(velocity);
@@ -165,6 +194,6 @@ function drums(ctx: BaseAudioContext, out: AudioNode, p: Record<string, number>,
 }
 
 export function startVoice(ctx: BaseAudioContext, out: AudioNode, instrument: Instrument, pitch: number, velocity: number, when: number): Voice {
-  const play = { synth, keys, drums }[instrument.type];
+  const play = { synth, keys, pluck, drums }[instrument.type];
   return play(ctx, out, instrument.params, pitch, velocity, when);
 }

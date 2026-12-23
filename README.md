@@ -35,6 +35,32 @@ Deux moyens, au choix de la personne qui utilise le studio :
 1. **Jeton d'accès personnel**, portée `api`.
 2. **OAuth avec PKCE.** Créez une application dans GitLab (Préférences, Applications), décochez « Confidential », cochez `api`, et donnez l'adresse exacte du site comme redirection. Pour préremplir l'identifiant, construisez avec `VITE_GITLAB_CLIENT_ID`. Cet identifiant est public.
 
+## Importer vos sons
+
+Glissez des fichiers audio depuis votre ordinateur vers l'arrangement. Un repère montre où le son sera posé.
+
+- **Sur une piste audio** : le son s'y ajoute. Plusieurs fichiers se suivent.
+- **Ailleurs** (sous les pistes, sur une piste d'instrument) : chaque fichier reçoit une nouvelle piste.
+- **Alt** pendant le glisser : position libre, sans la grille.
+
+Le bouton « Importer un son » et le menu du clic droit font la même chose. Formats admis : WAV, MP3, OGG, Opus, FLAC, M4A, AAC et WebM, selon ce que votre navigateur sait décoder. Limite : 512 Mo par fichier. Rien n'est envoyé sur Internet tant que vous ne synchronisez pas.
+
+## Jouer sans instrument
+
+Le bouton piano de la barre de transport (ou la touche I) ouvre un instrument simulé, sur la piste choisie. Aucun matériel n'est nécessaire.
+
+- **Claviers et synthés** : touches de piano. Sur l'ordinateur, la rangée Q S D F… joue les touches blanches, la rangée Z E T Y U… les noires. W et X changent d'octave. (En QWERTY : A S D F, W E T Y U, Z et X.)
+- **Guitares et basse** : un manche. Glissez d'une corde à l'autre pour gratter un accord.
+- **Batterie** : douze pads.
+
+« Enregistrer mon jeu » enregistre ce que vous jouez sous forme de notes modifiables. Un vrai clavier MIDI peut s'ajouter, il n'est pas obligatoire. Tant que l'instrument est ouvert, les touches de note passent avant les raccourcis S et L.
+
+Les sons sont calculés dans le navigateur, pas échantillonnés : ils imitent un instrument sans se confondre avec un vrai.
+
+## Clic droit
+
+Le clic droit ouvre un menu propre à l'élément visé : clip, piste, règle, automation, note, réglage. Le menu du navigateur reste disponible dans les champs de texte, les commentaires, les liens et les boîtes de dialogue.
+
 ## Raccourcis
 
 | Touche | Action |
@@ -43,6 +69,7 @@ Deux moyens, au choix de la personne qui utilise le studio :
 | R | Enregistrer sur la piste choisie |
 | S | Couper à la tête de lecture |
 | L, C | Boucle, métronome |
+| I | Ouvrir ou fermer l'instrument à jouer |
 | Ctrl+Z, Ctrl+Maj+Z | Annuler, rétablir |
 | Ctrl+D, Ctrl+C, Ctrl+V, Suppr | Dupliquer, copier, coller, supprimer |
 | Ctrl + molette | Zoomer |

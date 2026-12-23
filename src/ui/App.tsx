@@ -3,11 +3,13 @@ import { studio } from '../state/studio';
 import { Arrange } from './Arrange';
 import { CommentsPanel } from './CommentsPanel';
 import { IconButton, useStudio } from './controls';
-import { ExportDialog, ProjectsDialog, SettingsDialog } from './Dialogs';
+import { ConfirmDialog, ExportDialog, ProjectsDialog, SettingsDialog } from './Dialogs';
 import { GitLabPanel } from './GitLabPanel';
+import { ContextMenu, fallbackMenu } from './menu';
 import { Mixer } from './Mixer';
 import { PeerPanel } from './PeerPanel';
 import { PianoRoll } from './PianoRoll';
+import { PlayPanel } from './PlayPanel';
 import { TopBar } from './TopBar';
 import { TrackPanel } from './TrackPanel';
 
@@ -17,6 +19,17 @@ export function App() {
   const s = useStudio((x) => x);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   useEffect(() => { addEventListener('keydown', shortcuts); return () => removeEventListener('keydown', shortcuts); }, []);
+  useEffect(() => {
+    // Hors de l'arrangement, un fichier lâché ouvrirait sa page à la place du studio.
+    const over = (e: DragEvent) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      if (studio.state.ready) studio.importDropped([...e.dataTransfer.files], null, studio.engine.position());
+    };
+    addEventListener('contextmenu', fallbackMenu); addEventListener('dragover', over); addEventListener('drop', drop);
+    return () => { removeEventListener('contextmenu', fallbackMenu); removeEventListener('dragover', over); removeEventListener('drop', drop); };
+  }, []);
   const close = () => setDialog(null);
   if (!s.ready) return <p class="boot" role="status">{s.notice?.text ?? 'Ouverture du studio'}</p>;
   const label = s.side && { track: 'Piste', comments: 'Commentaires', gitlab: 'GitLab', p2p: 'Échange direct' }[s.side];
@@ -37,6 +50,7 @@ export function App() {
         ))}
         <Arrange />
         {s.bottom === 'mixer' && <Mixer />}
+        {s.bottom === 'play' && <PlayPanel />}
         {s.bottom === 'piano' && s.openClip && <PianoRoll clipId={s.openClip} />}
       </main>
       {s.side && <aside aria-label={label ?? ''}>
@@ -49,6 +63,8 @@ export function App() {
       {(s.busy || s.notice) && <div class={`toast${s.notice?.kind === 'error' ? ' error' : ''}`} role={s.notice?.kind === 'error' ? 'alert' : 'status'}>
         <p>{s.busy ?? s.notice!.text}</p>{!s.busy && <IconButton icon="close" label="Fermer le message" onClick={() => studio.dismiss()} />}
       </div>}
+      <ContextMenu />
+      <ConfirmDialog />
       {dialog === 'export' && <ExportDialog onClose={close} />}
       {dialog === 'projects' && <ProjectsDialog onClose={close} />}
       {dialog === 'settings' && <SettingsDialog onClose={close} />}
@@ -66,7 +82,7 @@ function shortcuts(e: KeyboardEvent): void {
     ? { z: () => (e.shiftKey ? studio.redo() : studio.undo()), y: () => studio.redo(), d: () => studio.duplicateSelection(), c: () => studio.copySelection(), v: () => studio.paste(), s: () => void studio.save() }
     : {
       ' ': () => void studio.togglePlay(), r: () => void studio.toggleRecord(), s: () => studio.splitSelection(), l: () => studio.edit((p) => ({ ...p, loop: { ...loop, enabled: !loop.enabled } })),
-      c: () => studio.setMetronome(!studio.state.metronome), home: () => studio.seek(0), delete: () => studio.deleteSelection(), backspace: () => studio.deleteSelection(),
+      c: () => studio.setMetronome(!studio.state.metronome), i: () => studio.togglePlayPanel(), home: () => studio.seek(0), delete: () => studio.deleteSelection(), backspace: () => studio.deleteSelection(),
     };
   if (e.altKey || !Object.hasOwn(actions, key)) return;
   // Espace sur un bouton reste une activation du bouton.

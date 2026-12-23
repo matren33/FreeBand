@@ -5,11 +5,12 @@ import { PPQ, type MidiClip, type Note } from '../model/schema';
 import { snapTicks, ticksPerBar, ticksPerBeat } from '../model/time';
 import { studio } from '../state/studio';
 import { IconButton, useFrame, useStudio } from './controls';
+import { openMenu } from './menu';
 import { C, FONT, INK, tape } from './theme';
 
 const KEYS_W = 64, ROW = 14, VELOCITY_H = 54, TOP = 20;
 const BLACK = new Set([1, 3, 6, 8, 10]);
-const DRUMS: Record<number, string> = { 36: 'Grosse c.', 37: 'Rim', 38: 'Caisse cl.', 39: 'Clap', 42: 'Charley f.', 46: 'Charley o.', 41: 'Tom 1', 43: 'Tom 2', 45: 'Tom 3', 47: 'Tom 4', 49: 'Crash', 51: 'Ride' };
+export const DRUMS: Record<number, string> = { 36: 'Grosse c.', 37: 'Rim', 38: 'Caisse cl.', 39: 'Clap', 42: 'Charley f.', 46: 'Charley o.', 41: 'Tom 1', 43: 'Tom 2', 45: 'Tom 3', 47: 'Tom 4', 49: 'Crash', 51: 'Ride' };
 
 type Drag =
   | { kind: 'move' | 'resize'; origin: Note[]; tick: number; pitch: number; key: string }
@@ -136,7 +137,7 @@ export function PianoRoll({ clipId }: { clipId: string }) {
     if (d?.kind === 'select') { g.strokeStyle = C.soft; g.lineWidth = 1; g.strokeRect(Math.min(d.x, d.toX), Math.min(d.y, d.toY), Math.abs(d.toX - d.x), Math.abs(d.toY - d.y)); }
   }
 
-  const locate = (e: PointerEvent) => {
+  const locate = (e: MouseEvent) => {
     const r = canvas.current!.getBoundingClientRect(), el = scroller.current!;
     const x = e.clientX - r.left, y = e.clientY - r.top;
     return { x, y, tick: (x - KEYS_W + el.scrollLeft) / pxPerTick, pitch: Math.min(127, Math.max(0, 127 - Math.floor((y - TOP + el.scrollTop) / ROW))) };
@@ -224,9 +225,37 @@ export function PianoRoll({ clipId }: { clipId: string }) {
     else return;
     e.preventDefault(); e.stopPropagation();
   };
-  const quantize = () => {
-    const ids = picked.size ? picked : new Set(clip.notes.map((n) => n.id));
+  const quantize = (chosen = picked) => {
+    const ids = chosen.size ? chosen : new Set(clip.notes.map((n) => n.id));
     commit(clip.notes.map((n) => (ids.has(n.id) ? { ...n, tick: Math.max(0, Math.round(snapTicks(clip.start + n.tick, studio.state.snap || 16) - clip.start)) } : n)));
+  };
+
+  const context = (e: MouseEvent) => {
+    up();
+    const p = locate(e), note = p.x >= KEYS_W && p.y < noteAreaH ? noteAt(p) : undefined;
+    const all = new Set(clip.notes.map((n) => n.id));
+    if (!note) {
+      const step = studio.state.snap, tick = Math.max(0, snapTicks(clip.start + p.tick, step, 'floor') - clip.start);
+      openMenu(e, { title: clip.name || 'Motif', detail: `${clip.notes.length} notes`, items: [
+        { label: 'Ajouter une note ici', hint: 'Clic', disabled: p.x < KEYS_W || p.y >= noteAreaH || tick >= clip.duration, run: () => { const added: Note = { id: newId('n'), tick: Math.round(tick), duration: Math.round(lastLength.current), pitch: p.pitch, velocity: 100 }; commit([...clip.notes, added]); setPicked(new Set([added.id])); } },
+        { label: 'Tout sélectionner', hint: 'Ctrl+A', disabled: !all.size, run: () => setPicked(all) },
+        { label: 'Quantifier tout', disabled: !all.size, run: () => quantize(all) },
+        null,
+        { label: 'Fermer le piano roll', run: () => studio.patch({ bottom: null, openClip: null }) },
+      ] });
+      return;
+    }
+    const ids = picked.has(note.id) ? picked : new Set([note.id]);
+    setPicked(ids);
+    const count = clip.notes.filter((n) => ids.has(n.id)).length;
+    const change = (f: (n: Note) => Note) => commit(clip.notes.map((n) => (ids.has(n.id) ? f(n) : n)));
+    openMenu(e, { title: count > 1 ? `${count} notes` : 'Note', detail: `Vélocité ${note.velocity}`, items: [
+      { label: 'Quantifier', run: () => quantize(ids) },
+      { label: 'Monter d\'une octave', hint: 'Maj+Haut', run: () => change((n) => ({ ...n, pitch: Math.min(127, n.pitch + 12) })) },
+      { label: 'Descendre d\'une octave', hint: 'Maj+Bas', run: () => change((n) => ({ ...n, pitch: Math.max(0, n.pitch - 12) })) },
+      null,
+      { label: count > 1 ? 'Effacer les notes' : 'Effacer la note', hint: 'Suppr', danger: true, run: () => { commit(clip.notes.filter((n) => !ids.has(n.id))); setPicked(new Set()); } },
+    ] });
   };
 
   return (
@@ -234,7 +263,7 @@ export function PianoRoll({ clipId }: { clipId: string }) {
       <header class="bottom-head">
         <h2>{clip.name}</h2>
         <span class="meta">{track.name}, {clip.notes.length} notes. Alt + clic efface, Ctrl + glisser sélectionne.</span>
-        <button type="button" onClick={quantize}>Quantifier</button>
+        <button type="button" onClick={() => quantize()}>Quantifier</button>
         <IconButton icon="out" label="Dézoomer" onClick={() => setPx(Math.max(12, px / 1.4))} />
         <IconButton icon="in" label="Zoomer" onClick={() => setPx(Math.min(400, px * 1.4))} />
         <IconButton icon="close" label="Fermer le piano roll" onClick={() => studio.patch({ bottom: null, openClip: null })} />
@@ -243,7 +272,7 @@ export function PianoRoll({ clipId }: { clipId: string }) {
         <div style={{ width: `${width + KEYS_W}px`, height: `${128 * ROW + VELOCITY_H + TOP}px` }}>
           <div class="canvas-holder" style={{ width: `${size.w + KEYS_W}px`, height: `${size.h}px`, left: 0 }}>
             <canvas ref={canvas} role="img" aria-label="Notes du clip. Flèches : déplacer les notes choisies. Suppr : effacer."
-              onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()} />
+              onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={context} />
             <div class="playhead" ref={head} />
           </div>
         </div>

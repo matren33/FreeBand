@@ -3,12 +3,14 @@ import * as cmd from '../model/commands';
 import { createEffect } from '../model/factory';
 import { EFFECT_LABELS, EFFECT_SPECS, INSTRUMENT_LABELS, INSTRUMENT_SPECS, PAN_SPEC, VOLUME_SPEC } from '../model/params';
 import { BUILTIN_PRESETS, chainToPresetJson, parsePreset, presetToChain } from '../model/presets';
-import type { AudioClip, Clip, Effect, EffectType, InstrumentType, Project, Track } from '../model/schema';
+import type { AudioClip, Clip, Effect, EffectType, Project, Track } from '../model/schema';
 import { formatPosition } from '../model/time';
 import { parseJson } from '../model/validate';
 import { studio } from '../state/studio';
+import { askRemoveTrack } from './confirm';
 import { Field, formatPan, IconButton, Param, useStudio } from './controls';
 import { OutputSelect } from './Mixer';
+import { SoundSelect } from './PlayPanel';
 import { TAPE } from './theme';
 
 export function TrackPanel() {
@@ -30,7 +32,7 @@ export function TrackPanel() {
         <Field class="title" label="Nom de la piste" value={track.name} maxLength={80} onCommit={(name) => { if (name.trim()) set({ name: name.trim() }); }} />
         <IconButton icon="up" label="Monter la piste" onClick={() => studio.edit((p) => cmd.moveTrack(p, track.id, -1))} />
         <IconButton icon="down" label="Descendre la piste" onClick={() => studio.edit((p) => cmd.moveTrack(p, track.id, 1))} />
-        <IconButton icon="close" label="Supprimer la piste" danger onClick={() => studio.edit((p) => cmd.removeTrack(p, track.id))} />
+        <IconButton icon="trash" label="Supprimer la piste" danger onClick={() => askRemoveTrack(track)} />
       </div>
       {found && <ClipSection project={project} clip={found.clip} trackName={found.track.name} />}
       <section>
@@ -86,16 +88,15 @@ function InstrumentSection({ track }: { track: Track }) {
   return (
     <section>
       <h3>Instrument</h3>
-      <label class="param"><span>Type</span>
-        <select value={instrument.type} onChange={(e) => studio.setInstrument(track.id, e.currentTarget.value as InstrumentType)}>
-          {Object.entries(INSTRUMENT_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-      </label>
+      <label class="param"><span>Son</span><SoundSelect track={track} instrument={instrument} /></label>
+      <div class="param"><span>Type</span><b>{INSTRUMENT_LABELS[instrument.type]}</b></div>
       {Object.entries(INSTRUMENT_SPECS[instrument.type]).map(([k, spec]) => (
         <Param key={k} spec={spec} value={instrument.params[k] ?? spec.default}
           onChange={(v) => studio.edit((p) => cmd.updateTrack(p, track.id, (t) => ({ ...t, instrument: { ...t.instrument!, params: { ...t.instrument!.params, [k]: Math.round(v * 1e4) / 1e4 } } })), `inst-${track.id}-${k}`)} />
       ))}
-      <div class="row">{midi === null ? <button type="button" onClick={() => void studio.connectMidi()}>Brancher un clavier MIDI</button> : <span class="meta">{midi.length ? midi.join(', ') : 'Aucun appareil MIDI branché'}</span>}</div>
+      <div class="row">
+        <button type="button" onClick={() => { if (studio.state.bottom !== 'play') studio.togglePlayPanel(); }}>Jouer</button>
+        {midi === null ? <button type="button" onClick={() => void studio.connectMidi()}>Brancher un clavier MIDI</button> : <span class="meta">{midi.length ? midi.join(', ') : 'Aucun appareil MIDI branché'}</span>}</div>
     </section>
   );
 }

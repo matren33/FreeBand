@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { WavFormat } from '../audio/wav';
 import { parseIceServers } from '../p2p/webrtc';
 import { studio } from '../state/studio';
+import { useSelect } from '../state/store';
+import { question } from './confirm';
 import type { ProjectEntry } from '../storage/projects';
 import { Dialog, useStudio } from './controls';
 
@@ -23,6 +25,21 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
         <h3>Archive du projet</h3>
         <p class="meta">Un fichier zip avec project.json, assets/ et annotations/, identique au dépôt Git.</p>
         <button type="button" onClick={() => { onClose(); void studio.exportArchive(); }}>Exporter l'archive</button>
+      </div>
+    </Dialog>
+  );
+}
+
+export function ConfirmDialog() {
+  const open = useSelect(question, (s) => s.open);
+  if (!open) return null;
+  const close = () => question.set({ open: null });
+  return (
+    <Dialog title={open.title} onClose={close}>
+      <p>{open.text}</p>
+      <div class="row dialog-actions">
+        <button type="button" autofocus onClick={close}>Garder</button>
+        <button type="button" class="destroy" onClick={() => { close(); open.run(); }}>{open.action}</button>
       </div>
     </Dialog>
   );

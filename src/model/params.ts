@@ -76,6 +76,7 @@ export const EFFECT_SPECS: Record<EffectType, ParamSpecs> = {
 export const INSTRUMENT_LABELS: Record<InstrumentType, string> = {
   synth: 'Synthé soustractif',
   keys: 'Clavier FM',
+  pluck: 'Corde pincée',
   drums: 'Batterie synthétique',
 };
 
@@ -96,6 +97,14 @@ export const INSTRUMENT_SPECS: Record<InstrumentType, ParamSpecs> = {
     brightness: p('Brillance', 0, 6, 1.4, ''),
     decay: p('Déclin', 0.1, 6, 1.6, 's', { scale: 'log' }),
     release: p('Relâchement', 0.02, 2, 0.25, 's', { scale: 'log' }),
+  },
+  pluck: {
+    strings: p('Accordage', 0, 1, 0, '', { options: ['Guitare', 'Basse'] }),
+    tone: p('Brillance', 0, 1, 0.5, '%'),
+    decay: p('Déclin', 0.3, 10, 4, 's', { scale: 'log' }),
+    position: p('Attaque', 0.05, 0.5, 0.18, '%'),
+    body: p('Caisse', 0, 1, 0.55, '%'),
+    release: p('Relâchement', 0.02, 2, 0.35, 's', { scale: 'log' }),
   },
   drums: {
     tune: p('Accord', -12, 12, 0, ''),

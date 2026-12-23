@@ -5,6 +5,7 @@ import type { Project, Track } from '../model/schema';
 import { setOutput } from '../model/commands';
 import { studio } from '../state/studio';
 import { formatPan, formatParam, fromUnit, IconButton, Meter, toUnit, useStudio } from './controls';
+import { openMenu, trackMenu } from './menu';
 import { tape } from './theme';
 
 /** Course du fader : 0 dB aux trois quarts, plus fine en haut. */
@@ -38,7 +39,7 @@ export function Mixer() {
           const set = (p: Partial<Track>, key = '') => studio.edit((q) => updateTrack(q, t.id, p), key);
           const automated = t.automation.some((l) => l.id === 'volume' && l.enabled);
           return (
-            <div class={`strip${t.id === selected ? ' active' : ''}`} key={t.id} onPointerDown={() => studio.patch({ track: t.id })}>
+            <div class={`strip${t.id === selected ? ' active' : ''}`} key={t.id} onPointerDown={() => studio.patch({ track: t.id })} onContextMenu={(e) => openMenu(e, trackMenu(t))}>
               <div class="strip-name"><span class="tape" style={{ background: tape(t.color) }} />{t.name}</div>
               <OutputSelect project={project} track={t} />
               <label class="pan"><input type="range" min="-1" max="1" step="0.01" value={t.pan} aria-label={`Panoramique ${t.name}`} aria-valuetext={formatPan(t.pan)}

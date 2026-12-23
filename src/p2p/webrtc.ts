@@ -86,7 +86,16 @@ export class PeerLink {
 
   /** Six chiffres identiques des deux côtés si personne n'a remplacé les codes en route. */
   async safetyNumber(): Promise<string> {
+    // Le canal peut s'ouvrir juste avant que `setRemoteDescription` se termine : sans cette attente,
+    // une empreinte manque et les deux côtés affichent des codes différents sans qu'il y ait d'attaque.
+    if (this.pc.signalingState !== 'stable') {
+      await new Promise<void>((resolve) => {
+        const check = () => { if (this.pc.signalingState === 'have-local-offer') return; this.pc.removeEventListener('signalingstatechange', check); resolve(); };
+        this.pc.addEventListener('signalingstatechange', check);
+      });
+    }
     const prints = [this.pc.localDescription?.sdp, this.pc.remoteDescription?.sdp].map((s) => /a=fingerprint:\S+ (\S+)/.exec(s ?? '')?.[1] ?? '');
+    if (prints.some((x) => !x)) throw new Error('Empreinte de chiffrement absente : connexion refusée.');
     const d = new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(prints.sort().join('|'))));
     const n = String(d.getUint32(0) % 1_000_000).padStart(6, '0');
     return `${n.slice(0, 3)} ${n.slice(3)}`;

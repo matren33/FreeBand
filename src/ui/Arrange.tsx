@@ -3,10 +3,12 @@ import * as cmd from '../model/commands';
 import { newId } from '../model/ids';
 import { EFFECT_LABELS, EFFECT_SPECS } from '../model/params';
 import { PPQ, type AudioClip, type AutomationLane, type Clip, type Id, type Project, type Track } from '../model/schema';
-import { clipEnd, projectEnd, secondsToTicks, snapTicks, ticksPerBar, ticksToSeconds } from '../model/time';
+import { clipEnd, clipTicks, formatPosition, projectEnd, secondsToTicks, snapTicks, ticksPerBar, ticksToSeconds } from '../model/time';
 import { studio } from '../state/studio';
 import { drawArrange, laneY, LANE_H, LANE_PAD, layoutRows, LOOP_H, ROW_H, RULER_H, type Row } from './arrange-draw';
-import { fromUnit, IconButton, Meter, useFrame, useStudio } from './controls';
+import { formatParam, fromUnit, IconButton, Meter, useFrame, useStudio } from './controls';
+import { askRemoveTrack } from './confirm';
+import { newTrackItems, openMenu, pickSounds, trackMenu, type MenuContent } from './menu';
 import { tape } from './theme';
 
 type Drag =
@@ -16,6 +18,9 @@ type Drag =
   | { kind: 'point'; base: Project; trackId: Id; lane: AutomationLane; pointId: Id; row: Row }
   | { kind: 'loop'; from: number }
   | { kind: 'seek' };
+
+/** Endroit visé par un fichier qui survole l'arrangement. `track` est nul quand une piste sera créée. */
+interface DropTarget { track: Id | null; tick: number; x: number; y: number; h: number; label: string }
 
 let gesture = 0;
 
@@ -34,6 +39,7 @@ export function Arrange() {
   const drag = useRef<{ d: Drag; key: string } | null>(null);
   const dirty = useRef(true);
   const [size, setSize] = useState({ w: 800, h: 400 });
+  const [target, setTarget] = useState<DropTarget | null>(null);
 
   const pxPerTick = pxPerBeat / PPQ;
   const tracks = useMemo(() => cmd.sortedTracks(project), [project]);
@@ -219,20 +225,121 @@ export function Arrange() {
     return () => el.removeEventListener('wheel', wheel);
   });
 
-  const drop = (e: DragEvent) => {
+  const aim = (e: DragEvent): DropTarget => {
+    const el = scroller.current!, p = locate(e);
+    // Sur les en-têtes de piste, il n'y a pas de position : la tête de lecture en donne une.
+    const tick = Math.round(snap(p.px < 0 ? studio.engine.position() : p.tick, e.altKey));
+    const x = tick * pxPerTick - el.scrollLeft, at = `mesure ${formatPosition(tick, project.tempo)}`;
+    if (p.row?.track.kind === 'audio') return { track: p.row.track.id, tick, x, y: RULER_H + p.row.y - el.scrollTop, h: ROW_H, label: `${p.row.track.name}, ${at}` };
+    return { track: null, tick, x, y: Math.max(RULER_H, Math.min(RULER_H + height - el.scrollTop, size.h - ROW_H)), h: ROW_H, label: `Nouvelle piste, ${at}` };
+  };
+  const over = (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
-    const files = [...(e.dataTransfer?.files ?? [])];
-    if (!files.length) return;
-    const p = locate(e);
-    const zip = files.find((f) => f.name.endsWith('.zip'));
-    if (zip) void studio.importArchive(zip);
-    else void studio.importFiles(files, p.row?.track.id ?? null, snap(p.tick, false));
+    e.dataTransfer.dropEffect = 'copy';
+    const next = aim(e);
+    if (!target || next.x !== target.x || next.y !== target.y || next.label !== target.label) setTarget(next);
+  };
+  const leave = (e: DragEvent) => { if (!(e.currentTarget as Element).contains(e.relatedTarget as Node | null)) setTarget(null); };
+  const drop = (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    setTarget(null);
+    const at = aim(e);
+    studio.importDropped([...e.dataTransfer.files], at.track, at.tick);
+  };
+
+  const clipMenu = (clip: Clip, tick: number): MenuContent => {
+    const many = studio.state.clips.size > 1;
+    const seconds = ticksToSeconds(clipTicks(clip, project.tempo.bpm), project.tempo.bpm).toFixed(2).replace('.', ',');
+    return {
+      title: many ? `${studio.state.clips.size} clips` : clip.name || 'Clip',
+      ...(many ? {} : { detail: `${clip.kind === 'audio' ? 'Son' : `Motif, ${clip.notes.length} notes`}, ${seconds} s, mesure ${formatPosition(clip.start, project.tempo)}` }),
+      items: [
+        clip.kind === 'midi' && !many && { label: 'Éditer les notes', hint: 'Double-clic', run: () => studio.openPiano(clip.id) },
+        { label: 'Scinder ici', run: () => studio.splitSelection(tick) },
+        { label: 'Dupliquer', hint: 'Ctrl+D', run: () => studio.duplicateSelection() },
+        { label: 'Copier', hint: 'Ctrl+C', run: () => studio.copySelection() },
+        null,
+        { label: clip.muted ? 'Rétablir le son' : 'Rendre muet', run: () => { const ids = [...studio.state.clips]; studio.edit((p) => ids.reduce((q, id) => cmd.updateClip(q, id, (c) => ({ ...c, muted: !clip.muted })), p)); } },
+        !many && { label: 'Lire ce clip en boucle', run: () => { studio.edit((p) => ({ ...p, loop: { enabled: true, start: clip.start, end: Math.round(clipEnd(clip, p.tempo.bpm)) } })); studio.seek(clip.start); if (!studio.state.playing) void studio.play(); } },
+        null,
+        { label: 'Supprimer', hint: 'Suppr', danger: true, run: () => studio.deleteSelection() },
+      ],
+    };
+  };
+  const playFrom = (tick: number) => ({ label: 'Lire à partir d\'ici', run: () => { studio.seek(tick); if (!studio.state.playing) void studio.play(); } });
+  const paste = (tick: number, onto: Id | null) => ({ label: 'Coller ici', disabled: !studio.canPaste, run: () => studio.paste(tick, onto) });
+
+  const context = (e: MouseEvent) => {
+    // Un appui long au doigt commence un glisser avant d'ouvrir le menu.
+    up();
+    if (e.target !== canvas.current) {
+      if (e.target !== scroller.current) return;
+      const f = cmd.findClip(project, [...selected][0] ?? ''), t = cmd.findTrack(project, track ?? '');
+      if (f) openMenu(e, clipMenu(f.clip, studio.engine.position())); else if (t) openMenu(e, trackMenu(t));
+      return;
+    }
+    const p = locate(e), tick = Math.round(snap(p.tick, false)), place = `Mesure ${formatPosition(tick, project.tempo)}`;
+    if (p.py <= RULER_H) {
+      const { loop } = project;
+      const setLoop = (start: number, end: number) => studio.edit((q) => ({ ...q, loop: { enabled: true, start, end } }));
+      const bar = ticksPerBar(project.tempo);
+      openMenu(e, { title: place, detail: 'Règle', items: [
+        playFrom(tick),
+        { label: 'Placer la tête de lecture ici', run: () => studio.seek(tick) },
+        { label: 'Commenter ici', run: () => { studio.seek(tick); studio.patch({ side: 'comments' }); } },
+        null,
+        { label: 'Début de la boucle ici', run: () => setLoop(tick, loop.end > tick ? loop.end : tick + bar) },
+        { label: 'Fin de la boucle ici', disabled: tick === 0, run: () => setLoop(loop.start < tick ? loop.start : Math.max(0, tick - bar), tick) },
+        { label: loop.enabled ? 'Désactiver la boucle' : 'Activer la boucle', hint: 'L', run: () => studio.edit((q) => ({ ...q, loop: { ...q.loop, enabled: !q.loop.enabled } })) },
+      ] });
+      return;
+    }
+    if (!p.row) {
+      openMenu(e, { title: 'Arrangement', detail: place, items: [
+        { label: 'Importer un son ici…', run: () => pickSounds(null, tick) }, ...newTrackItems(), null, playFrom(tick), paste(tick, null),
+      ] });
+      return;
+    }
+    const { row } = p, t = row.track;
+    studio.patch({ track: t.id });
+    if (row.lane && p.y >= row.lane.y) {
+      const { target: id, spec } = row.lane;
+      const lane = t.automation.find((l) => l.id === id) ?? { id, enabled: true, points: [] };
+      const near = lane.points.find((q) => Math.hypot((q.tick - p.tick) * pxPerTick, laneY(q.value, spec, row.lane!.y) - p.y) < 9);
+      const points = (next: AutomationLane['points']) => studio.edit((q) => cmd.setAutomation(q, t.id, { ...lane, points: next }));
+      openMenu(e, { title: `Automation : ${spec.label}`, detail: near ? `Point, ${formatParam(near.value, spec)}` : t.name, items: near ? [
+        { label: near.curve === 'hold' ? 'Passer en rampe' : 'Passer en palier', hint: 'Maj + clic', run: () => points(lane.points.map((x) => (x === near ? { ...x, curve: x.curve === 'hold' ? 'linear' : 'hold' } : x))) },
+        { label: 'Effacer le point', hint: 'Alt + clic', danger: true, run: () => points(lane.points.filter((x) => x !== near)) },
+      ] : [
+        { label: 'Poser un point ici', hint: 'Clic', run: () => points([...lane.points, { id: newId('pt'), tick, value: Math.round(fromUnit(1 - (p.y - row.lane!.y - LANE_PAD) / (LANE_H - 2 * LANE_PAD), spec) * 1000) / 1000, curve: 'linear' }]) },
+        { label: 'Masquer l\'automation', run: () => studio.patch({ lanes: { ...studio.state.lanes, [t.id]: undefined } }) },
+        { label: 'Effacer tous les points', danger: true, disabled: !lane.points.length, run: () => points([]) },
+      ] });
+      return;
+    }
+    const h = hit(p);
+    if (h) {
+      if (!selected.has(h.clip.id)) studio.patch({ clips: new Set([h.clip.id]) });
+      openMenu(e, clipMenu(h.clip, p.tick));
+      return;
+    }
+    openMenu(e, { title: t.name, detail: place, items: [
+      t.kind === 'audio' && { label: 'Importer un son ici…', run: () => pickSounds(t.id, tick) },
+      t.kind === 'instrument' && { label: 'Nouveau motif ici', hint: 'Double-clic', run: () => studio.addMidiClip(t.id, tick) },
+      paste(tick, t.id),
+      playFrom(tick),
+      null,
+      { label: 'Réglages et effets', run: () => studio.patch({ side: 'track' }) },
+      { label: 'Supprimer la piste…', danger: true, run: () => askRemoveTrack(t) },
+    ] });
   };
 
   return (
     <section class="arrange-wrap" aria-label="Arrangement">
-      <div class="arrange" ref={scroller} tabIndex={0} onScroll={() => { dirty.current = true; }} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
-        <div class="arrange-grid" style={{ height: `${RULER_H + height + 64}px` }}>
+      <div class="arrange" ref={scroller} tabIndex={0} onScroll={() => { dirty.current = true; }} onDragOver={over} onDragLeave={leave} onDrop={drop} onContextMenu={context}>
+        <div class="arrange-grid" style={{ height: `${RULER_H + height + 120}px` }}>
           <div class="headers">
             <div class="corner" style={{ height: `${RULER_H}px` }}>
               <span>{project.tracks.length} pistes</span>
@@ -244,6 +351,7 @@ export function Arrange() {
               <button type="button" onClick={() => studio.addTrack('audio')}>+ Audio</button>
               <button type="button" onClick={() => studio.addTrack('instrument')}>+ Instrument</button>
               <button type="button" onClick={() => studio.addTrack('bus')}>+ Bus</button>
+              <button type="button" class="wide" title="Importer des fichiers audio sur de nouvelles pistes, à la tête de lecture" onClick={() => pickSounds(null, studio.engine.position())}>Importer un son</button>
             </div>
           </div>
           <div style={{ width: `${contentW}px` }}>
@@ -251,6 +359,11 @@ export function Arrange() {
               <canvas ref={canvas} role="img" aria-label="Arrangement des clips. Les réglages du clip choisi sont dans le panneau Piste."
                 onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDblClick={double} />
               <div class="playhead" ref={head} />
+              {target && <>
+                <div class="drop-row" style={{ top: `${target.y}px`, height: `${target.h}px` }} />
+                <div class="drop-line" style={{ left: `${target.x}px`, top: `${target.y}px`, height: `${target.h}px` }} />
+                <p class="drop-label" role="status" style={{ top: `${target.y + 8}px`, left: `${Math.max(8, Math.min(target.x + 8, size.w - 230))}px` }}>{target.label}</p>
+              </>}
             </div>
           </div>
         </div>
@@ -264,7 +377,7 @@ function Header({ row, active }: { row: Row; active: boolean }) {
   const recording = useStudio((s) => s.recording && s.track === t.id);
   const set = (p: Partial<Track>, key = '') => studio.edit((q) => cmd.updateTrack(q, t.id, p), key);
   return (
-    <div class={`header${active ? ' active' : ''}`} style={{ height: `${row.h}px` }} onPointerDown={() => studio.patch({ track: t.id })}>
+    <div class={`header${active ? ' active' : ''}`} style={{ height: `${row.h}px` }} onPointerDown={() => studio.patch({ track: t.id })} onContextMenu={(e) => openMenu(e, trackMenu(t))}>
       <span class="tape" style={{ background: tape(t.color) }} />
       <div class="header-main">
         <button type="button" class="name" onClick={() => studio.patch({ track: t.id, side: 'track' })}>{t.name}</button>

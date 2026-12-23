@@ -69,7 +69,7 @@ export interface Track {
   clips: Clip[];
 }
 
-export type InstrumentType = 'synth' | 'keys' | 'drums';
+export type InstrumentType = 'synth' | 'keys' | 'pluck' | 'drums';
 
 export interface Instrument {
   type: InstrumentType;

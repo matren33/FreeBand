@@ -10,11 +10,11 @@ import { GitLabApi, normalizeHost } from '../gitlab/api';
 import type { MergeRequest, RemoteProject, RemoteUser } from '../gitlab/provider';
 import { safeFileName, SyncService, type RemoteLink } from '../gitlab/sync';
 import * as cmd from '../model/commands';
-import { createDemoProject, createInstrument, createProject, createTrack } from '../model/factory';
+import { createDemoProject, createProject, createTrack } from '../model/factory';
 import { newId } from '../model/ids';
 import { workspaceHash } from '../model/hash';
 import { mergeWorkspaces, pruneAssets, type Conflict } from '../model/merge';
-import type { Annotation, AudioClip, Id, MidiClip, Note, Project, Sha256, Ticks, TrackKind, Workspace } from '../model/schema';
+import type { Annotation, AudioClip, Id, Instrument, MidiClip, Note, Project, Sha256, Ticks, TrackKind, Workspace } from '../model/schema';
 import { roundSec, secondsToTicks, snapTicks, ticksPerBar } from '../model/time';
 import { AUDIO_TYPES, cleanText, LIMITS, parseAnnotations, parseProject } from '../model/validate';
 import { idbPartials } from '../p2p/partials';
@@ -53,7 +53,7 @@ export interface State {
   track: Id | null;
   clips: ReadonlySet<Id>;
   openClip: Id | null;
-  bottom: 'mixer' | 'piano' | null;
+  bottom: 'mixer' | 'piano' | 'play' | null;
   side: SidePanel;
   lanes: Record<Id, string | undefined>;
   snap: number;
@@ -95,6 +95,9 @@ export class Studio {
   readonly auth = new AuthSession();
   readonly store: Store<State>;
   readonly peaks = new Map<Sha256, Peaks>();
+  /** Notes tenues, à part de l'état général : elles changent trop souvent pour redessiner tout l'écran. */
+  readonly keysDown = new Store<{ pitches: ReadonlySet<number> }>({ pitches: new Set() });
+  private readonly holding = new Map<number, Id>();
   private readonly buffers = new Map<Sha256, AudioBuffer>();
   private assetStore!: AssetStore;
   private past: Workspace[] = [];
@@ -262,7 +265,20 @@ export class Studio {
     this.set({ track: track.id, side: 'track' });
     return track.id;
   }
-  setInstrument(trackId: Id, type: 'synth' | 'keys' | 'drums'): void { this.edit((p) => cmd.updateTrack(p, trackId, { instrument: createInstrument(type) })); }
+  setInstrument(trackId: Id, instrument: Instrument): void { this.stopNotes(); this.edit((p) => cmd.updateTrack(p, trackId, { instrument: { ...instrument, params: { ...instrument.params } } })); }
+
+  /** Ouvre l'instrument à jouer, sur la piste choisie ou sur la première piste d'instrument. */
+  togglePlayPanel(): void {
+    if (this.state.bottom === 'play') { this.set({ bottom: null }); return; }
+    const p = this.project;
+    if (cmd.findTrack(p, this.state.track ?? '')?.kind !== 'instrument') {
+      const first = cmd.sortedTracks(p).find((t) => t.kind === 'instrument');
+      if (first) this.set({ track: first.id }); else this.addTrack('instrument');
+    }
+    this.set({ bottom: 'play' });
+    // Le clic qui ouvre l'instrument autorise le son : la première note ne sera pas en retard.
+    void this.engine.start().catch((e: unknown) => this.notify('error', `Son indisponible : ${message(e)}`));
+  }
 
   addMidiClip(trackId: Id, at: Ticks): void {
     const bar = ticksPerBar(this.state.ws.project.tempo);
@@ -273,8 +289,7 @@ export class Studio {
   openPiano(clipId: Id): void { this.set({ openClip: clipId, bottom: 'piano', clips: new Set([clipId]) }); }
 
   deleteSelection(): void { const ids = this.state.clips; if (ids.size) this.edit((p) => cmd.removeClips(p, ids)); }
-  splitSelection(): void {
-    const at = this.engine.position();
+  splitSelection(at: Ticks = this.engine.position()): void {
     const { clips, track } = this.state;
     const ids = clips.size ? [...clips] : cmd.findTrack(this.state.ws.project, track ?? '')?.clips.map((c) => c.id) ?? [];
     this.edit((p) => ids.reduce((q, id) => cmd.splitClip(q, id, snapTicks(at, this.state.snap)), p));
@@ -287,11 +302,15 @@ export class Studio {
   copySelection(): void {
     this.clipboard = [...this.state.clips].flatMap((id) => { const f = cmd.findClip(this.project, id); return f ? [{ trackId: f.track.id, clip: f.clip }] : []; });
   }
-  paste(): void {
+  get canPaste(): boolean { return this.clipboard.length > 0; }
+  /** Colle sur les pistes d'origine, ou sur `onto` si la copie vient d'une seule piste du même genre. */
+  paste(position: Ticks = this.engine.position(), onto: Id | null = null): void {
     if (!this.clipboard.length) return;
+    const kind = cmd.findTrack(this.state.ws.project, onto ?? '')?.kind;
+    const redirect = onto && new Set(this.clipboard.map((c) => c.trackId)).size === 1 && this.clipboard.every((c) => (c.clip.kind === 'audio' ? 'audio' : 'instrument') === kind) ? onto : null;
     const first = Math.min(...this.clipboard.map((c) => c.clip.start));
-    const at = snapTicks(this.engine.position(), this.state.snap);
-    const copies = this.clipboard.map((c) => ({ trackId: c.trackId, clip: cmd.cloneClip(c.clip, at + c.clip.start - first) }));
+    const at = snapTicks(position, this.state.snap);
+    const copies = this.clipboard.map((c) => ({ trackId: redirect ?? c.trackId, clip: cmd.cloneClip(c.clip, at + c.clip.start - first) }));
     this.edit((p) => copies.reduce((q, c) => (cmd.findTrack(q, c.trackId) ? cmd.addClip(q, c.trackId, c.clip) : q), p));
     this.set({ clips: new Set(copies.map((c) => c.clip.id)) });
   }
@@ -319,34 +338,55 @@ export class Studio {
     this.projectChanged();
   }
 
+  /** Sur une piste audio, les fichiers se suivent. Sinon, chacun reçoit sa piste et tous commencent à `at`. */
   importFiles(files: Iterable<File>, trackId: Id | null, at: Ticks): Promise<void | undefined> {
+    if (this.state.preview) { this.notify('info', 'Pré-écoute en cours. Fusionnez ou quittez le brouillon pour modifier.'); return Promise.resolve(); }
     return this.run('Import des fichiers', async () => {
+      const onto = trackId && cmd.findTrack(this.state.ws.project, trackId)?.kind === 'audio' ? trackId : null;
+      // Le préfixe `drag` réunit tous les fichiers en une seule étape d'annulation, quelle que soit la durée du décodage.
+      const key = `drag-import-${newId('imp')}`;
+      const added: Id[] = [], failed: string[] = [];
       let start = at;
-      for (const file of files) {
+      const importOne = async (file: File) => {
         const ext = /\.([a-z0-9]+)$/i.exec(file.name)?.[1]?.toLowerCase() ?? '';
         if (!Object.hasOwn(AUDIO_TYPES, ext)) throw new Error(`${file.name} : format non pris en charge. Formats admis : ${Object.keys(AUDIO_TYPES).join(', ')}.`);
         if (file.size > LIMITS.assetBytes) throw new Error(`${file.name} dépasse 512 Mo.`);
-        const added = await this.addAudio(new Uint8Array(await file.arrayBuffer()), file.name, ext, trackId, start, 0);
-        start += secondsToTicks(added.durationSec, this.state.ws.project.tempo.bpm);
-      }
+        const clip = await this.addAudio(new Uint8Array(await file.arrayBuffer()), file.name, ext, onto, start, 0, key);
+        added.push(clip.id);
+        if (onto) start += secondsToTicks(clip.durationSec, this.state.ws.project.tempo.bpm);
+      };
+      // Un fichier refusé n'empêche pas les autres d'entrer.
+      for (const file of files) try { await importOne(file); } catch (e) { failed.push(message(e)); }
+      if (added.length) this.set({ clips: new Set(added) });
+      if (failed.length) throw new Error(failed.slice(0, 3).join(' ') + (failed.length > 3 ? ` Et ${failed.length - 3} autres fichiers refusés.` : ''));
     });
   }
 
-  private async addAudio(bytes: Uint8Array, name: string, ext: string, trackId: Id | null, start: Ticks, offsetSec: number): Promise<AudioClip> {
+  /** Fichiers lâchés sur la page : une archive ouvre son projet, le reste est du son. */
+  importDropped(files: File[], trackId: Id | null, at: Ticks): void {
+    const zip = files.find((f) => /\.zip$/i.test(f.name));
+    if (zip) void this.importArchive(zip);
+    else if (files.length) void this.importFiles(files, trackId, at);
+  }
+
+  private async addAudio(bytes: Uint8Array, name: string, ext: string, trackId: Id | null, start: Ticks, offsetSec: number, key = ''): Promise<AudioClip> {
     const sha = await this.assetStore.put(bytes);
     let buffer = this.buffers.get(sha);
     try { buffer ??= await this.decode(sha, bytes); } catch { throw new Error(`${name} : ce navigateur ne sait pas décoder ce fichier.`); }
     this.set({ assets: { ...this.state.assets, [sha]: 'ready' } });
-    const target = trackId && cmd.findTrack(this.state.ws.project, trackId)?.kind === 'audio' ? trackId : this.addTrack('audio');
     const clean = cleanText(name, 120) || 'prise';
+    const title = clean.replace(/\.[^.]+$/, '');
+    const { tracks } = this.state.ws.project;
+    const fresh = trackId && cmd.findTrack(this.state.ws.project, trackId)?.kind === 'audio' ? null : createTrack('audio', title.slice(0, 80), cmd.nextOrder(tracks), tracks.length % 6);
+    const target = fresh?.id ?? trackId!;
     const offset = roundSec(Math.min(offsetSec, Math.max(0, buffer.duration - 0.01)));
     const clip: AudioClip = {
-      id: newId('clp'), kind: 'audio', name: clean.replace(/\.[^.]+$/, ''), start: Math.round(start), muted: false, asset: sha,
+      id: newId('clp'), kind: 'audio', name: title, start: Math.round(start), muted: false, asset: sha,
       offsetSec: offset, durationSec: roundSec(buffer.duration - offset), gainDb: 0, fadeInSec: 0, fadeOutSec: 0,
     };
     const meta = { name: clean, ext, mime: AUDIO_TYPES[ext]!, size: bytes.length, durationSec: roundSec(buffer.duration), sampleRate: buffer.sampleRate, channels: buffer.numberOfChannels };
-    this.edit((p) => cmd.addClip({ ...p, assets: { ...p.assets, [sha]: meta } }, target, clip));
-    this.set({ clips: new Set([clip.id]) });
+    this.edit((p) => cmd.addClip({ ...(fresh ? cmd.addTrack(p, fresh) : p), assets: { ...p.assets, [sha]: meta } }, target, clip), key);
+    this.set({ track: target, clips: new Set([clip.id]) });
     // Demande au navigateur de ne pas effacer les prises quand le disque manque de place.
     void navigator.storage?.persist?.();
     return clip;
@@ -378,7 +418,7 @@ export class Studio {
     try {
       const ctx = await this.engine.start();
       if (track.kind === 'audio') this.recorder = await Recorder.open(ctx, { onLevel: (inputLevel) => this.set({ inputLevel }) });
-      else if (!this.state.midi) await this.connectMidi();
+      else if (!this.state.midi?.length) this.set({ bottom: 'play' });
       const start = Math.round(this.engine.position());
       this.take = { trackId: track.id, start, midi: new Map(), notes: [] };
       const at = await this.engine.play(start, { countInBars: this.state.settings.countIn, linear: true });
@@ -394,7 +434,6 @@ export class Studio {
   private async stopRecording(): Promise<void> {
     const take = this.take, recorder = this.recorder;
     if (!take) return;
-    const { bpm } = this.state.ws.project.tempo;
     const latency = this.engine.monitoringLatency() + (recorder?.inputLatency ?? 0) + this.state.settings.latencyMs / 1000;
     const end = this.engine.position();
     for (const pitch of [...take.midi.keys()]) this.midiOff(pitch);
@@ -415,8 +454,9 @@ export class Studio {
       const last = Math.max(end - take.start, ...take.notes.map((n) => n.tick + n.duration));
       const clip: MidiClip = { id: newId('clp'), kind: 'midi', name: 'Prise MIDI', start: take.start, duration: Math.max(1, Math.ceil(last / bar) * bar), muted: false, notes: take.notes };
       this.edit((p) => cmd.addClip(p, take.trackId, clip));
-      this.openPiano(clip.id);
-    } else this.notify('info', `Aucune note reçue. Tempo : ${bpm}.`);
+      // L'instrument reste ouvert pour refaire une prise.
+      if (this.state.bottom === 'play') this.set({ clips: new Set([clip.id]) }); else this.openPiano(clip.id);
+    } else this.notify('info', 'Aucune note reçue. Jouez sur l\'instrument à l\'écran, au clavier de l\'ordinateur ou sur un clavier MIDI.');
   }
 
   async connectMidi(): Promise<void> {
@@ -429,17 +469,43 @@ export class Studio {
       if (!this.state.midi?.length) this.notify('info', 'Accès MIDI accordé, mais aucun appareil n\'est branché.');
     } catch (e) { this.notify('error', message(e)); }
   }
+  /** Jeu à l'écran ou au clavier de l'ordinateur : même chemin que le MIDI, donc enregistrable de la même façon. */
+  playNote(pitch: number, velocity: number): void {
+    const { ctx } = this.engine;
+    if (ctx?.state === 'running') { this.midiOn(pitch, velocity); return; }
+    this.light(pitch, true);
+    void this.engine.start().then(() => { if (this.keysDown.get().pitches.has(pitch)) this.midiOn(pitch, velocity); }, (e: unknown) => this.notify('error', `Son indisponible : ${message(e)}`));
+  }
+  stopNote(pitch: number): void { this.midiOff(pitch); }
+  stopNotes(): void { for (const pitch of [...this.keysDown.get().pitches]) this.midiOff(pitch); }
+  private light(pitch: number, on: boolean): void {
+    const pitches = new Set(this.keysDown.get().pitches);
+    if (on) pitches.add(pitch); else pitches.delete(pitch);
+    this.keysDown.set({ pitches });
+  }
+
   private midiOn(pitch: number, velocity: number): void {
     const target = this.take?.trackId ?? this.state.track;
-    if (target) this.engine.noteOn(target, pitch, velocity);
+    this.light(pitch, true);
+    if (target) {
+      const old = this.holding.get(pitch);
+      if (old) this.engine.noteOff(old, pitch);
+      // La piste est retenue : changer de piste avec une touche enfoncée ne laisse pas la note bloquée.
+      this.holding.set(pitch, target);
+      this.engine.noteOn(target, pitch, velocity);
+    }
     if (this.take && this.engine.playing) this.take.midi.set(pitch, { tick: Math.round(this.engine.position()) - this.take.start, velocity });
   }
   private midiOff(pitch: number): void {
-    const target = this.take?.trackId ?? this.state.track;
+    const target = this.holding.get(pitch);
+    this.holding.delete(pitch);
+    this.light(pitch, false);
     if (target) this.engine.noteOff(target, pitch);
     const on = this.take?.midi.get(pitch);
     if (!this.take || !on) return;
     this.take.midi.delete(pitch);
+    // Note jouée et lâchée pendant le décompte : un échauffement, pas la prise.
+    if (this.engine.position() <= this.take.start) return;
     const tick = Math.max(0, on.tick);
     this.take.notes.push({ id: newId('n'), tick, pitch, velocity: on.velocity, duration: Math.max(1, Math.round(this.engine.position()) - this.take.start - tick) });
   }
