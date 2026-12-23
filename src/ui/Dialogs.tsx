@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import type { WavFormat } from '../audio/wav';
 import { parseRelays } from '../p2p/mqtt';
 import { parseIceServers } from '../p2p/webrtc';
-import type { Backup } from '../storage/backups';
-import { formatBytes, studio } from '../state/studio';
+import { studio } from '../state/studio';
 import { useSelect } from '../state/store';
 import { question } from './confirm';
-import type { ProjectEntry } from '../storage/projects';
 import { Dialog, useStudio } from './controls';
 
 export function ExportDialog({ onClose }: { onClose: () => void }) {
@@ -43,47 +41,6 @@ export function ConfirmDialog() {
         <button type="button" autofocus onClick={close}>Garder</button>
         <button type="button" class="destroy" onClick={() => { close(); open.run(); }}>{open.action}</button>
       </div>
-    </Dialog>
-  );
-}
-
-export function ProjectsDialog({ onClose }: { onClose: () => void }) {
-  const current = useStudio((s) => s.ws.project.id);
-  const [list, setList] = useState<ProjectEntry[]>([]), [confirm, setConfirm] = useState<string | null>(null);
-  const audio = useRef<HTMLInputElement>(null), zip = useRef<HTMLInputElement>(null);
-  const [copies, setCopies] = useState<Backup[]>([]);
-  const refresh = () => Promise.all([studio.listProjects().then(setList), studio.listBackups().then(setCopies)]).catch((e: Error) => studio.notify('error', e.message));
-  useEffect(() => { void studio.save().then(refresh); }, []);
-  return (
-    <Dialog title="Projets sur cet appareil" onClose={onClose}>
-      <div class="row">
-        <button type="button" onClick={() => { onClose(); void studio.newProject(); }}>Nouveau projet</button>
-        <button type="button" onClick={() => audio.current?.click()}>Importer de l'audio</button>
-        <button type="button" onClick={() => zip.current?.click()}>Importer une archive</button>
-        <input ref={audio} type="file" accept="audio/*" multiple hidden onChange={(e) => { onClose(); void studio.importFiles([...(e.currentTarget.files ?? [])], studio.state.track, studio.engine.position()); }} />
-        <input ref={zip} type="file" accept=".zip" hidden onChange={(e) => { const f = e.currentTarget.files?.[0]; onClose(); if (f) void studio.importArchive(f); }} />
-      </div>
-      <ul class="list compact">{list.map((p) => (
-        <li key={p.id}><div class="list-head">
-          <span>{p.name}{p.id === current && <span class="meta"> (ouvert)</span>}</span>
-          <span class="meta">{new Date(p.updatedAt).toLocaleDateString('fr-FR')}</span>
-          {p.id !== current && (confirm === p.id
-            ? <><button type="button" class="danger" onClick={() => void studio.removeProject(p.id).then(refresh)}>Effacer définitivement</button><button type="button" onClick={() => setConfirm(null)}>Annuler</button></>
-            : <><button type="button" onClick={() => { onClose(); void studio.openLocal(p.id); }}>Ouvrir</button><button type="button" onClick={() => setConfirm(p.id)}>Effacer</button></>)}
-        </div></li>
-      ))}</ul>
-      {copies.length > 0 && <div class="stack copies">
-        <h3>Copies de sécurité des salons</h3>
-        <p class="meta">Prises quand la connexion coupe et avant de réunir deux versions. Une copie s'ouvre comme un projet à part.</p>
-        <ul class="list compact">{copies.map((c) => (
-          <li key={c.key}><div class="list-head">
-            <span>{c.name}<br /><span class="meta">{c.reason}, {new Date(c.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}, {formatBytes(c.bytes)}</span></span>
-            {confirm === c.key
-              ? <><button type="button" class="danger" onClick={() => void studio.removeBackup(c.key).then(refresh)}>Effacer définitivement</button><button type="button" onClick={() => setConfirm(null)}>Annuler</button></>
-              : <><button type="button" onClick={() => { onClose(); void studio.openBackup(c.key); }}>Ouvrir</button><button type="button" onClick={() => setConfirm(c.key)}>Effacer</button></>}
-          </div></li>
-        ))}</ul>
-      </div>}
     </Dialog>
   );
 }

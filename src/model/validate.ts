@@ -33,11 +33,18 @@ export const LIMITS = {
   annotations: 5000,
   replies: 500,
   ticks: PPQ * 4 * 20000,
+  /** Longueur du texte `data:` : environ 110 Ko d'image. */
+  cover: 150_000,
+  lyrics: 20_000,
 } as const;
 
 type Obj = Record<string, unknown>;
 
 export const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/;
+/** Images matricielles seulement : un SVG peut contenir autre chose que des pixels. */
+const COVER_PATTERN = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const isCover = (v: unknown): v is string => typeof v === 'string' && v.length <= LIMITS.cover && COVER_PATTERN.test(v);
+
 export const SHA_PATTERN = /^[0-9a-f]{64}$/;
 const LANE_PATTERN = /^(volume|pan|fx:[A-Za-z0-9][A-Za-z0-9_-]{0,95}:[A-Za-z]{1,32})$/;
 
@@ -86,7 +93,7 @@ function unique<T extends { id: string }>(items: T[], path: string): T[] {
  * Retire les caractères de contrôle et les caractères bidirectionnels invisibles
  * (qui permettent de déguiser un nom de fichier), puis borne la longueur.
  */
-export function cleanText(v: unknown, max: number, multiline = false): string {
+export function cleanText(v: unknown, max: number, multiline = false, trim = true): string {
   if (typeof v !== 'string') return '';
   let out = '';
   for (const ch of v.normalize('NFC')) {
@@ -97,7 +104,8 @@ export function cleanText(v: unknown, max: number, multiline = false): string {
     if (c >= 0xd800 && c <= 0xdfff) continue;
     out += ch;
   }
-  return [...out].slice(0, max).join('').trim();
+  out = [...out].slice(0, max).join('');
+  return trim ? out.trim() : out;
 }
 
 export function parseParams(v: unknown, specs: ParamSpecs, path: string): Record<string, number> {
@@ -246,6 +254,8 @@ export function parseProject(v: unknown): Project {
     if (!SHA_PATTERN.test(sha)) throw new ValidationError('project.assets', 'empreinte SHA-256 attendue');
     assets[sha] = parseAsset(meta, `project.assets.${sha.slice(0, 8)}`);
   }
+  // Sans rogner les bords : dans un salon, l'espace que l'on vient de taper disparaîtrait.
+  const lyrics = cleanText(o.lyrics, LIMITS.lyrics, true, false);
   const start = int(loop.start, 'project.loop.start', 0, LIMITS.ticks, 0);
   const end = int(loop.end, 'project.loop.end', 0, LIMITS.ticks, PPQ * 16);
   const project: Project = {
@@ -253,6 +263,9 @@ export function parseProject(v: unknown): Project {
     version: SCHEMA_VERSION,
     id: id(o.id, 'project.id'),
     name: cleanText(o.name, 120) || 'Sans titre',
+    // Une image refusée disparaît : elle n'empêche pas d'ouvrir la musique.
+    ...(isCover(o.cover) ? { cover: o.cover } : {}),
+    ...(lyrics ? { lyrics } : {}),
     tempo: {
       bpm: num(tempo.bpm, 'project.tempo.bpm', 20, 400),
       numerator: int(tempo.numerator, 'project.tempo.numerator', 1, 32, 4),

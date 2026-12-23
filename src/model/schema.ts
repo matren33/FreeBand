@@ -25,6 +25,10 @@ export interface Project {
   version: typeof SCHEMA_VERSION;
   id: Id;
   name: string;
+  /** Image du projet : une petite image carrée en `data:`. Elle suit le projet partout (dépôt, archive, salon). */
+  cover?: string;
+  /** Paroles et notes libres, en texte simple. */
+  lyrics?: string;
   tempo: Tempo;
   loop: LoopRegion;
   tracks: Track[];

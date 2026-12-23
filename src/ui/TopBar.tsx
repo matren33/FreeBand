@@ -2,7 +2,7 @@ import { useRef } from 'preact/hooks';
 import { formatPosition, formatSeconds, SNAP_VALUES, ticksToSeconds } from '../model/time';
 import { studio, type SidePanel } from '../state/studio';
 import { Icon } from './icons';
-import { newTrackItems, pickArchive, pickSounds, toggleMenu, useMenuOpen, type MenuList } from './menu';
+import { newTrackItems, pickArchive, pickCover, pickSounds, toggleMenu, useMenuOpen, type MenuList } from './menu';
 import { Field, IconButton, useFrame, useStudio } from './controls';
 import { Members } from './People';
 
@@ -17,7 +17,7 @@ export function Position() {
   return <div class="position" aria-label="Position"><span ref={bars}>1.1.00</span><span ref={time} class="meta">0:00.00</span></div>;
 }
 
-export type OpenDialog = (d: 'export' | 'projects' | 'settings') => void;
+export type OpenDialog = (d: 'export' | 'settings') => void;
 
 export function ProjectName() {
   const name = useStudio((s) => (s.preview?.workspace.project ?? s.ws.project).name);
@@ -54,9 +54,10 @@ export function MenuButton({ openDialog }: { openDialog: OpenDialog }) {
   const none = !s.clips.size;
   const menu = (): MenuList => [
     { label: 'Projet', items: [
+      { label: 'Mes projets', run: () => void studio.goHome() },
       { label: 'Nouveau projet', run: () => void studio.newProject() },
-      { label: 'Ouvrir un projet…', run: () => openDialog('projects') },
       null,
+      { label: s.ws.project.cover ? 'Changer l\'image du projet…' : 'Ajouter une image au projet…', run: () => pickCover(s.ws.project.id) },
       { label: 'Importer un son…', run: () => pickSounds(null, studio.engine.position()) },
       { label: 'Importer une archive…', run: pickArchive },
     ] },
@@ -73,6 +74,7 @@ export function MenuButton({ openDialog }: { openDialog: OpenDialog }) {
     { label: 'Pistes', items: newTrackItems() },
     { label: 'Affichage', items: [
       panel('track', 'Piste et effets'),
+      panel('lyrics', 'Paroles et notes'),
       bottom('mixer', 'Mixage'),
       { label: 'Instrument à jouer', hint: 'I', checked: s.bottom === 'play', run: () => studio.togglePlayPanel() },
     ] },
@@ -99,7 +101,7 @@ export function TopBar({ openDialog }: { openDialog: OpenDialog }) {
   return (
     <header class="topbar">
       <div class="group">
-        <button type="button" class="brand" onClick={() => openDialog('projects')} title="Projets">FreeBand</button>
+        <button type="button" class="brand" onClick={() => void studio.goHome()} title="Mes projets">FreeBand</button>
         <h1 class="sr">{project.name}</h1>
         <ProjectName />
         <span class={`saved ${s.saved}`} role="status">{{ saved: 'Enregistré', saving: 'Enregistrement', error: 'Non enregistré' }[s.saved]}</span>
@@ -118,6 +120,7 @@ export function TopBar({ openDialog }: { openDialog: OpenDialog }) {
       </div>
       <div class="group end">
       <Members onClick={() => studio.patch({ side: s.side === 'p2p' ? null : 'p2p' })} />
+      <IconButton icon="page" label="Paroles et notes" active={s.side === 'lyrics'} onClick={() => studio.patch({ side: s.side === 'lyrics' ? null : 'lyrics' })} />
       <MenuButton openDialog={openDialog} />
       </div>
     </header>

@@ -34,7 +34,7 @@ import { db } from '../storage/db';
 import { projects, snapshots, type ProjectEntry } from '../storage/projects';
 import { Store } from './store';
 
-export type SidePanel = 'track' | 'comments' | 'gitlab' | 'p2p' | null;
+export type SidePanel = 'track' | 'lyrics' | 'comments' | 'gitlab' | 'p2p' | null;
 export type AssetState = 'loading' | 'ready' | 'missing' | 'error';
 
 export interface Peer { id: string; name: string; safety: string; sameProject: boolean; ready: boolean }
@@ -56,6 +56,8 @@ export interface Settings {
 
 export interface State {
   ready: boolean;
+  /** Écran « Mes projets ». Le dernier projet reste chargé derrière. */
+  home: boolean;
   /** Première visite : le nom n'est pas encore connu. */
   welcome: boolean;
   /** Les sons de la musique ouverte se chargent. */
@@ -141,6 +143,8 @@ export class Studio {
   private lastEdit = { key: '', at: 0 };
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private saveDue = 0;
+  /** Le projet ouvert a été modifié, pas seulement ouvert. */
+  private touched = true;
   private openingTimer: ReturnType<typeof setTimeout> | undefined;
   private engineTimer: ReturnType<typeof setTimeout> | undefined;
   private saving: Promise<void> = Promise.resolve();
@@ -161,7 +165,7 @@ export class Studio {
 
   constructor() {
     this.store = new Store<State>({
-      ready: false, welcome: false, opening: false, ws: { project: createProject(), annotations: {} }, preview: null, drafts: [], canUndo: false, canRedo: false,
+      ready: false, home: true, welcome: false, opening: false, ws: { project: createProject(), annotations: {} }, preview: null, drafts: [], canUndo: false, canRedo: false,
       track: null, clips: new Set(), openClip: null, bottom: null, side: 'track', lanes: {}, snap: 16, pxPerBeat: 28,
       playing: false, recording: false, metronome: false, cursor: 0, inputLevel: 0, saved: 'saved', assets: {}, midi: null,
       notice: null, busy: null, progress: null, conflicts: [], settings: DEFAULTS, user: null, vault: false, link: null, shared: null,
@@ -183,9 +187,12 @@ export class Studio {
     const last = await db.get<string>('settings', 'last-project');
     let ws: Workspace | null = null;
     if (last) try { ws = await projects.load(last); } catch (e) { this.notify('error', `Projet local illisible : ${message(e)}`); }
-    this.open(ws ?? { project: createDemoProject(), annotations: {} }, await db.get<RemoteLink>('links', last ?? '') ?? null);
+    if (ws) { this.open(ws, await db.get<RemoteLink>('links', ws.project.id) ?? null); this.touched = false; }
+    // Le morceau d'exemple n'est offert qu'à la première visite : effacé, il ne revient pas.
+    else if (last) this.openBlank();
+    else this.open({ project: createDemoProject(), annotations: {} }, null);
     // Sur un petit écran, le panneau couvre tout l'arrangement : il reste fermé au départ.
-    this.set({ ready: true, ...(matchMedia('(max-width: 900px)').matches ? { side: null } : {}) });
+    this.set({ ready: true, home: true, ...(matchMedia('(max-width: 900px)').matches ? { side: null } : {}) });
 
     addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void this.save(); this.showPresence(); });
     // L'onglet se ferme : l'hôte passe la main tout de suite au lieu de laisser les autres attendre.
@@ -215,7 +222,8 @@ export class Studio {
       track: cmd.sortedTracks(ws.project)[0]?.id ?? null,
     });
     this.engine.seek(0);
-    this.set({ opening: true });
+    this.touched = true;
+    this.set({ opening: true, home: false });
     this.projectChanged();
     this.checkOpening();
     this.scheduleSave();
@@ -282,7 +290,7 @@ export class Studio {
       if (last.to === before) last.to = ws; else step.push({ from: before, to: ws });
     }
     this.lastEdit = { key, at: now };
-    this.did(/^(vol|pan)-/.test(key) ? 'mix' : this.held ? this.doing.what : 'edit', this.held ? this.doing.on : this.state.track);
+    this.did(/^(vol|pan)-/.test(key) ? 'mix' : this.held ? this.doing.what : 'edit', this.held ? this.doing.on : key === 'lyrics' ? null : this.state.track);
     this.future = [];
     this.commit(ws);
   }
@@ -297,6 +305,7 @@ export class Studio {
   endGesture(): void { if (!this.held) return; this.held = false; this.projectChanged(); }
 
   private commit(ws: Workspace): void {
+    this.touched = true;
     this.set({ ws, canUndo: this.past.length > 0, canRedo: this.future.length > 0 });
     this.projectChanged();
     this.scheduleSave();
@@ -304,6 +313,7 @@ export class Studio {
   }
   /** Modification venue du salon. Hors de l'historique : on n'annule que son propre travail. */
   private receive(ws: Workspace): void {
+    this.touched = true;
     this.set({ ws });
     this.projectChanged(true);
     this.scheduleSave();
@@ -649,10 +659,12 @@ export class Studio {
   save(): Promise<void> {
     clearTimeout(this.saveTimer);
     this.saveDue = 0;
-    const ws = this.state.ws;
+    // Rien à écrire. Un projet vide jamais modifié n'apparaît pas dans la liste.
+    if (this.state.saved === 'saved') return this.saving;
+    const { ws } = this.state, { touched } = this;
     this.saving = this.saving.then(async () => {
       try {
-        await projects.save(ws);
+        await projects.save(ws, touched);
         await db.put('settings', 'last-project', ws.project.id);
         if (this.state.ws === ws) this.set({ saved: 'saved' });
       } catch (e) {
@@ -669,10 +681,43 @@ export class Studio {
       const ws = await projects.load(id);
       if (!ws) throw new Error('Projet introuvable sur cet appareil.');
       this.open(ws, await db.get<RemoteLink>('links', id) ?? null);
+      this.touched = false;
     });
   }
+  /** Projet vide, gardé hors de la liste tant que rien n'y est fait. */
+  private openBlank(): void {
+    this.open({ project: createProject(), annotations: {} }, null);
+    clearTimeout(this.saveTimer);
+    this.saveDue = 0;
+    this.set({ saved: 'saved' });
+  }
+  /** Retour à « Mes projets ». Un salon en cours reste ouvert. */
+  async goHome(): Promise<void> {
+    this.stopNotes();
+    await this.stopAll();
+    await this.save();
+    this.set({ home: true });
+  }
+  /** Entre dans le studio, sans recharger le projet s'il est déjà ouvert. */
+  async enter(id: Id): Promise<void> {
+    if (id === this.state.ws.project.id) this.set({ home: false }); else await this.openLocal(id);
+  }
+  async setCover(id: Id, cover: string | null): Promise<void> {
+    if (id !== this.state.ws.project.id) { await projects.setCover(id, cover); return; }
+    this.edit((p) => cmd.setCover(p, cover));
+    await this.save();
+  }
   async newProject(): Promise<void> { await this.save(); this.open({ project: createProject(), annotations: {} }, null); this.addTrack('audio'); }
-  async removeProject(id: Id): Promise<void> { await projects.remove(id); }
+  async removeProject(id: Id): Promise<void> {
+    if (id === this.state.ws.project.id) {
+      await this.leaveRoom();
+      this.openBlank();
+      this.set({ home: true });
+      // Une écriture déjà lancée ferait revenir le projet.
+      await this.saving;
+    }
+    await projects.remove(id);
+  }
 
   /** Sons cités en mémoire, annulations et presse-papiers compris. */
   private inUse(): Set<Sha256> {
@@ -931,6 +976,7 @@ export class Studio {
       if (this.state.preview) this.previewDraft(null);
       await this.leaveRoom();
       const code = formatCode(raw), { settings } = this.state;
+      this.set({ home: false });
       const relays = parseRelays(settings.relays), ice = this.ice();
       this.set({ rejoin: null, notice: null, room: { code, via, phase: 'seeking', me: '', members: [], max: settings.roomPeople, maxMb: settings.roomMb } });
       const secrets = await roomSecrets(code);

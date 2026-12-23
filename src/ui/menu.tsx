@@ -6,6 +6,7 @@ import { AUDIO_TYPES } from '../model/validate';
 import { studio } from '../state/studio';
 import { Store, useSelect } from '../state/store';
 import { askRemoveTrack } from './confirm';
+import { coverFromFile } from './cover';
 import { Icon } from './icons';
 
 export interface MenuItem {
@@ -52,6 +53,9 @@ function pickFiles(accept: string, multiple: boolean, use: (files: File[]) => vo
 /** Sans piste audio donnée, chaque son reçoit la sienne. */
 export const pickSounds = (trackId: Id | null, at: Ticks): void =>
   pickFiles(['audio/*', ...Object.keys(AUDIO_TYPES).map((x) => `.${x}`)].join(','), true, (files) => void studio.importFiles(files, trackId, at));
+/** Une image choisie devient celle du projet. */
+export const applyCover = (id: Id, file: File): Promise<void | undefined> => studio.run('Préparation de l\'image', async () => studio.setCover(id, await coverFromFile(file)));
+export const pickCover = (id: Id, then: () => void = () => undefined): void => pickFiles('image/*', false, ([file]) => { if (file) void applyCover(id, file).then(then); });
 export const pickArchive = (): void => pickFiles('.zip', false, ([file]) => { if (file) void studio.importArchive(file); });
 
 export const newTrackItems = (): MenuItem[] => [
@@ -90,6 +94,8 @@ export function trackMenu(t: Track): MenuContent {
 /** Menu des zones sans menu propre : nomme l'élément visé, puis donne les actions générales. */
 export function fallbackMenu(e: MouseEvent): void {
   const el = e.target as Element;
+  // Hors du studio, ces actions viseraient un projet que l'on ne voit pas.
+  if (studio.state.home) return;
   // Le menu du navigateur reste là où il sert : coller, corriger, copier un texte, ouvrir un lien.
   if (el.closest('dialog, a, textarea, select, .text, .code, input:not([type=range]):not([type=checkbox])')) return;
   if (!getSelection()?.isCollapsed) return;

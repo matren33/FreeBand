@@ -41,6 +41,44 @@ describe('sérialisation canonique', () => {
   });
 });
 
+describe('image du projet', () => {
+  const A = 'data:image/jpeg;base64,/9j/AAAA', B = 'data:image/png;base64,iVBORw0KGgo=';
+  it('garde une image matricielle et écarte le reste sans bloquer le projet', () => {
+    expect(parseProject({ ...sample(), cover: A }).cover).toBe(A);
+    for (const cover of ['https://pisteur.example/x.png', 'data:image/svg+xml;base64,PHN2Zz4=', `${A}" onerror="x`, `data:image/jpeg;base64,${'A'.repeat(200_000)}`, 3])
+      expect('cover' in parseProject({ ...sample(), cover })).toBe(false);
+  });
+  it('passe par un delta, retrait compris', () => {
+    const base = workspace(), next = workspace({ ...base.project, cover: A });
+    expect(applyDelta(base, diffWorkspace(base, next)).project.cover).toBe(A);
+    expect('cover' in applyDelta(next, diffWorkspace(next, base)).project).toBe(false);
+  });
+  it('fusionne : ajout, retrait, conflit', () => {
+    const base = sample(), a = { ...base, cover: A }, b = { ...base, cover: B };
+    expect(mergeProjects(base, base, a).project.cover).toBe(A);
+    expect('cover' in mergeProjects(a, a, base).project).toBe(false);
+    const both = mergeProjects(base, a, b);
+    expect(both.project.cover).toBe(A);
+    expect(both.conflicts.map((c) => c.path)).toEqual(['project.cover']);
+  });
+});
+
+describe('paroles', () => {
+  it('garde les retours et les espaces de fin, borne la longueur', () => {
+    expect(parseProject({ ...sample(), lyrics: 'Un \nDeux\u0007 ' }).lyrics).toBe('Un \nDeux ');
+    expect(parseProject({ ...sample(), lyrics: 'x'.repeat(30_000) }).lyrics).toHaveLength(20_000);
+    expect('lyrics' in parseProject({ ...sample(), lyrics: '' })).toBe(false);
+  });
+  it('ne perd aucun texte à la fusion, et les deux pairs arrivent au même', () => {
+    const base = { ...sample(), lyrics: 'A' }, x = { ...base, lyrics: 'Couplet' }, y = { ...base, lyrics: 'Refrain' };
+    expect(mergeProjects(base, base, x).project.lyrics).toBe('Couplet');
+    const one = mergeProjects(base, x, y), two = mergeProjects(base, y, x);
+    expect(one.project.lyrics).toBe('Couplet\n\nRefrain');
+    expect(two.project.lyrics).toBe(one.project.lyrics);
+    expect(one.conflicts.map((c) => c.path)).toEqual(['project.lyrics']);
+  });
+});
+
 describe('validation des données importées', () => {
   it('retire les clés inconnues et borne les nombres', () => {
     const raw = JSON.parse(canonicalStringify(sample()));

@@ -72,6 +72,8 @@ function describeSettings(a: Project, b: Project): string[] {
   if (a.name !== b.name) out.push(`titre « ${b.name} »`);
   if (!sameValue(a.tempo, b.tempo)) out.push(`tempo ${String(b.tempo.bpm).replace('.', ',')}, ${b.tempo.numerator}/${b.tempo.denominator}`);
   if (!sameValue(a.master, b.master)) out.push('master changé');
+  if (a.cover !== b.cover) out.push(b.cover ? 'image changée' : 'image retirée');
+  if (a.lyrics !== b.lyrics) out.push(b.lyrics ? 'paroles changées' : 'paroles effacées');
   return out;
 }
 
@@ -82,7 +84,7 @@ export function compareWorkspaces(base: Workspace | null, mine: Workspace, room:
   const find = (p: Project, id: string) => p.tracks.find((t) => t.id === id);
   const rows: Row[] = [];
   const add = (key: string, name: string, a: string[], b: string[], equal: boolean) => { if (!equal && (a.length || b.length)) rows.push({ key, name, mine: a, room: b }); };
-  add(SETTINGS_KEY, 'Morceau', describeSettings(fromMine, M), describeSettings(fromRoom, R), sameValue([M.name, M.tempo, M.master], [R.name, R.tempo, R.master]));
+  add(SETTINGS_KEY, 'Morceau', describeSettings(fromMine, M), describeSettings(fromRoom, R), sameValue([M.name, M.tempo, M.master, M.cover ?? '', M.lyrics ?? ''], [R.name, R.tempo, R.master, R.cover ?? '', R.lyrics ?? '']));
   const seen = new Set<string>();
   for (const t of [...sortedTracks(R), ...sortedTracks(M)]) {
     if (seen.has(t.id)) continue;
@@ -104,7 +106,7 @@ export function resolveWorkspaces(base: Workspace | null, mine: Workspace, room:
   for (const [key, choice] of Object.entries(choices)) {
     if (choice === 'both') continue;
     const from = (choice === 'mine' ? mine : room).project;
-    if (key === SETTINGS_KEY) { project = { ...project, name: from.name, tempo: from.tempo, master: from.master }; conflicts = conflicts.filter((c) => !/^(project|master)/.test(c.path)); continue; }
+    if (key === SETTINGS_KEY) { const { cover: _c, lyrics: _l, ...rest } = project; project = { ...rest, name: from.name, tempo: from.tempo, master: from.master, ...(from.cover ? { cover: from.cover } : {}), ...(from.lyrics ? { lyrics: from.lyrics } : {}) }; conflicts = conflicts.filter((c) => !/^(project|master)/.test(c.path)); continue; }
     if (key === COMMENTS_KEY) continue;
     const kept = from.tracks.find((t) => t.id === key);
     // La piste parallèle née du conflit n'a plus lieu d'être, sauf si elle existait déjà.

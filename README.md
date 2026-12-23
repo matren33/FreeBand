@@ -37,6 +37,16 @@ Deux moyens, au choix de la personne qui utilise le studio :
 1. **Jeton d'accès personnel**, portée `api`.
 2. **OAuth avec PKCE.** Créez une application dans GitLab (Préférences, Applications), décochez « Confidential », cochez `api`, et donnez l'adresse exacte du site comme redirection. Pour préremplir l'identifiant, construisez avec `VITE_GITLAB_CLIENT_ID`. Cet identifiant est public.
 
+## Mes projets
+
+Le site s'ouvre sur « Mes projets » : une carte par musique enregistrée dans ce navigateur, la dernière modifiée en premier. Dans le studio, un clic sur « FreeBand » (ou la flèche, sur téléphone) y ramène.
+
+**Image du projet.** Le bouton image de la carte, une image glissée sur la carte, ou Menu, Projet, « Ajouter une image au projet ». Elle est recadrée en carré au centre et réduite à 640 pixels. Elle voyage avec la musique : salon, archive et dépôt GitLab. Sans image, la carte montre l'arrangement en miniature.
+
+## Paroles et notes
+
+Le bouton page de la barre du haut (l'onglet crayon sur téléphone) ouvre un texte libre, enregistré avec le projet : 20 000 caractères au plus. Dans un salon, tout le monde le voit. Écrivez-y à tour de rôle : si deux personnes tapent au même instant, le dernier texte reçu gagne.
+
 ## Jouer à plusieurs, en direct
 
 1. Menu, Collaboration, Salon en direct, « Créer un salon ». Votre nom est celui donné à la première visite ; il se change au même endroit.

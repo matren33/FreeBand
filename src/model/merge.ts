@@ -1,5 +1,6 @@
 import { canonicalStringify, sameValue } from './canonical';
 import { repairRouting } from './routing';
+import { LIMITS } from './validate';
 import type {
   Annotation, AudioClip, AutomationLane, Clip, Effect, Instrument, MidiClip, Note, Project, Track, Workspace,
 } from './schema';
@@ -176,6 +177,16 @@ export function pruneAssets(project: Project): Project {
   return kept.length === Object.keys(project.assets).length ? project : { ...project, assets: Object.fromEntries(kept) };
 }
 
+/** Paroles changées des deux côtés : les deux textes restent, dans le même ordre chez les deux pairs. */
+function mergeLyrics(b: string, o: string, t: string, report: Report): string {
+  if (o === t || t === b) return o;
+  if (o === b) return t;
+  if (o.includes(t)) return o;
+  if (t.includes(o)) return t;
+  report({ kind: 'value', path: 'project.lyrics', message: 'paroles changées des deux côtés : les deux textes sont gardés, l\'un sous l\'autre' });
+  return [o, t].sort().join('\n\n').slice(0, LIMITS.lyrics);
+}
+
 export function mergeProjects(base: Project | null, ours: Project, theirs: Project): { project: Project; conflicts: Conflict[] } {
   const conflicts: Conflict[] = [];
   const report: Report = (c) => conflicts.push(c);
@@ -212,6 +223,10 @@ export function mergeProjects(base: Project | null, ours: Project, theirs: Proje
     tracks, master,
     assets: { ...theirs.assets, ...ours.assets },
   };
+  const cover = field(b?.cover, ours.cover, theirs.cover, () => report({ kind: 'value', path: 'project.cover', message: 'image du projet différente, version locale gardée' }));
+  if (cover) project.cover = cover; else delete project.cover;
+  const lyrics = mergeLyrics(b?.lyrics ?? '', ours.lyrics ?? '', theirs.lyrics ?? '', report);
+  if (lyrics) project.lyrics = lyrics; else delete project.lyrics;
   const routing = repairRouting(project);
   project = routing.project;
   for (const id of routing.repaired) report({ kind: 'routing', path: `tracks.${id}.output`, message: 'bus de destination absent ou en boucle : piste renvoyée au master' });

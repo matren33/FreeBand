@@ -3,6 +3,7 @@ import { findTrack } from '../model/commands';
 import { formatPosition } from '../model/time';
 import { studio } from '../state/studio';
 import { useStudio } from './controls';
+import { TextTabs } from './LyricsPanel';
 
 const when = (t: number): string => (t ? new Date(t).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
@@ -14,7 +15,7 @@ export function CommentsPanel() {
   const list = Object.values(ws.annotations).sort((a, b) => a.tick - b.tick || a.createdAt - b.createdAt);
   return (
     <>
-      <div class="panel-head"><h2>Commentaires</h2></div>
+      <TextTabs />
       <form class="stack" onSubmit={(e) => { e.preventDefault(); studio.addAnnotation(text); setText(''); }}>
         <label class="stack">À la tête de lecture, sur la piste choisie
           <textarea rows={3} maxLength={4000} value={text} onInput={(e) => setText(e.currentTarget.value)} />

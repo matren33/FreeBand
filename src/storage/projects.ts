@@ -1,20 +1,34 @@
+import { setCover, sortedTracks } from '../model/commands';
 import { workspaceHash } from '../model/hash';
-import type { Id, Workspace } from '../model/schema';
+import type { Id, Project, Workspace } from '../model/schema';
+import { secondsToTicks } from '../model/time';
 import { parseAnnotations, parseProject } from '../model/validate';
 import { db } from './db';
 
-export interface ProjectEntry { id: Id; name: string; updatedAt: number }
-interface ProjectRecord extends ProjectEntry { workspace: Workspace }
+/** Une piste en miniature : sa couleur et ses clips, de 0 à 1 sur la durée du morceau. */
+export interface Strip { color: number; clips: [start: number, length: number][] }
+export interface ProjectEntry { id: Id; name: string; updatedAt: number; cover: string | null; strips: Strip[] }
+interface ProjectRecord { id: Id; name: string; updatedAt: number; workspace: Workspace }
 interface SnapshotRecord { hash: string; projectId: Id; at: number; workspace: Workspace }
 
 const MAX_SNAPSHOTS = 24;
 
+/** Aperçu de l'arrangement, montré quand le projet n'a pas d'image. */
+export function stripsOf(p: Project): Strip[] {
+  const rows = sortedTracks(p).filter((t) => t.clips.length).slice(0, 8)
+    .map((t) => ({ color: t.color, clips: t.clips.slice(0, 80).map((c): [number, number] => [c.start, c.kind === 'midi' ? c.duration : secondsToTicks(c.durationSec, p.tempo.bpm)]) }));
+  const end = Math.max(1, ...rows.flatMap((r) => r.clips.map(([start, length]) => start + length)));
+  return rows.map((r) => ({ ...r, clips: r.clips.map(([start, length]): [number, number] => [start / end, length / end]) }));
+}
+
 const check = (ws: Workspace): Workspace => ({ project: parseProject(ws.project), annotations: parseAnnotations(ws.annotations) });
 
 export const projects = {
-  async save(ws: Workspace): Promise<void> {
+  /** `touched` : faux quand le projet a seulement été ouvert. Sa date de modification ne bouge alors pas. */
+  async save(ws: Workspace, touched = true): Promise<void> {
     const { id, name } = ws.project;
-    await db.put('projects', id, { id, name, updatedAt: Date.now(), workspace: ws } satisfies ProjectRecord);
+    const before = touched ? undefined : await db.get<ProjectRecord>('projects', id);
+    await db.put('projects', id, { id, name, updatedAt: before?.updatedAt ?? Date.now(), workspace: ws } satisfies ProjectRecord);
   },
   async load(id: Id): Promise<Workspace | null> {
     const r = await db.get<ProjectRecord>('projects', id);
@@ -22,7 +36,12 @@ export const projects = {
   },
   async list(): Promise<ProjectEntry[]> {
     const all = await db.all<ProjectRecord>('projects');
-    return all.map(({ id, name, updatedAt }) => ({ id, name, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
+    return all.map(({ id, name, updatedAt, workspace: { project } }) => ({ id, name, updatedAt, cover: project.cover ?? null, strips: stripsOf(project) })).sort((a, b) => b.updatedAt - a.updatedAt);
+  },
+  async setCover(id: Id, cover: string | null): Promise<void> {
+    const ws = await this.load(id);
+    if (!ws) throw new Error('Projet introuvable sur cet appareil.');
+    await this.save({ ...ws, project: setCover(ws.project, cover) });
   },
   async remove(id: Id): Promise<void> {
     await db.delete('projects', id);

@@ -8,6 +8,15 @@ export interface Question { title: string; text: string; action: string; run: ()
 /** Question en attente, affichée par `ConfirmDialog`. */
 export const question = new Store<{ open: Question | null }>({ open: null });
 
+export function askRemoveProject(p: { id: string; name: string }, then: () => void): void {
+  question.set({ open: {
+    title: 'Effacer le projet',
+    text: `Voulez-vous vraiment effacer « ${p.name} » de cet appareil ? Cette action est définitive.`,
+    action: 'Effacer',
+    run: () => void studio.run('Effacement', () => studio.removeProject(p.id)).then(then),
+  } });
+}
+
 export function askRemoveTrack(t: Track): void {
   const n = t.clips.length;
   question.set({ open: {

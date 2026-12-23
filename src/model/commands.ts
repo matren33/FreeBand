@@ -26,6 +26,19 @@ export function updateClip<C extends Clip>(p: Project, id: Id, patch: (c: C) => 
   return owner ? updateTrack(p, owner, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === id ? patch(c as C) : c)) })) : p;
 }
 
+/** `null` : retire l'image. */
+export function setCover(p: Project, cover: string | null): Project {
+  if (cover) return { ...p, cover };
+  const { cover: _, ...rest } = p;
+  return rest;
+}
+
+export function setLyrics(p: Project, lyrics: string): Project {
+  if (lyrics) return { ...p, lyrics };
+  const { lyrics: _, ...rest } = p;
+  return rest;
+}
+
 export const addTrack = (p: Project, track: Track): Project => ({ ...p, tracks: [...p.tracks, track] });
 export function removeTrack(p: Project, id: Id): Project {
   return {

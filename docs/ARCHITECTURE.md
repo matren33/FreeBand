@@ -105,6 +105,7 @@ Choix qui rendent le fichier stable :
 | Clés triées, entités triées par `id` | Déplacer un clip ne déplace pas son bloc dans le fichier |
 | Une note ou un point par ligne | Un changement donne une ligne de diff |
 | Ordre d'affichage dans un champ `order` fractionnaire | Déplacer une piste ne modifie que cette piste |
+| Image du projet dans `cover`, en `data:` (JPEG, PNG ou WebP, 150 000 caractères au plus) | Elle suit le projet par tous les chemins, sans fichier à part |
 | Ni date, ni état d'interface | Deux projets égaux donnent deux fichiers identiques |
 
 ## Fusion

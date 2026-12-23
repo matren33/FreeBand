@@ -20,16 +20,16 @@ export const openSheet = (open: SheetName | null): void => sheet.set({ open });
 export function PhoneTop({ openDialog }: { openDialog: OpenDialog }) {
   const s = useStudio((x) => x);
   const open = useSelect(sheet, (x) => x.open);
-  const view = s.side === 'comments' ? 'notes' : s.bottom === 'mixer' ? 'mixer' : 'tracks';
+  const view = s.side === 'comments' || s.side === 'lyrics' ? 'notes' : s.bottom === 'mixer' ? 'mixer' : 'tracks';
   const tab = (icon: IconName, label: string, on: boolean, run: () => void) => <button type="button" class="view" aria-pressed={on} aria-label={label} title={label} onClick={run}><Icon name={icon} /></button>;
   return (
     <header class="topbar phone-top">
       <h1 class="sr">{s.ws.project.name}</h1>
-      <IconButton icon="exit" label="Projets" onClick={() => openDialog('projects')} />
+      <IconButton icon="exit" label="Mes projets" onClick={() => void studio.goHome()} />
       <div class="views" role="group" aria-label="Vue">
         {tab('wave', 'Pistes', view === 'tracks' && open !== 'song', () => studio.patch({ side: null, bottom: null }))}
         {tab('sliders', 'Mixage', view === 'mixer', () => studio.patch({ side: null, bottom: 'mixer' }))}
-        {tab('pen', 'Commentaires', view === 'notes', () => studio.patch({ side: 'comments' }))}
+        {tab('pen', 'Paroles et commentaires', view === 'notes', () => studio.patch({ side: 'lyrics' }))}
         {tab('gear', 'Réglages du morceau', open === 'song', () => openSheet('song'))}
       </div>
       <div class="group">

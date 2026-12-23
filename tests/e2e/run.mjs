@@ -50,6 +50,9 @@ const person = async (problems, size = { width: 1440, height: 900 }, name = 'Ess
   await page.fill('.welcome input', name);
   await page.keyboard.press('Enter');
   await page.waitForSelector('.app:not([inert])');
+  // Les essais du studio partent du morceau d'exemple.
+  await page.click('.card-cover');
+  await page.waitForSelector('.app:not(.at-home):not([inert])');
   return page;
 };
 
@@ -62,8 +65,8 @@ function tone(seconds, hz = 440, rate = 48000) {
   return b;
 }
 const importTone = async (page, seconds, name) => {
-  await page.click('.brand');
-  await page.setInputFiles('dialog input[accept="audio/*"]', { name, mimeType: 'audio/wav', buffer: tone(seconds) });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), viaMenu(page, 'Projet', 'Importer un son…')]);
+  await chooser.setFiles({ name, mimeType: 'audio/wav', buffer: tone(seconds) });
   await page.waitForFunction((n) => Object.values(studio.project.assets).some((a) => a.name === n) && !studio.state.busy, name);
 };
 
@@ -232,6 +235,9 @@ step('retrouve le projet et les médias après rechargement', async () => {
   await a.waitForSelector('.app');
   assert.equal(await a.evaluate(() => studio.state.ws.project.id), JSON.parse(before).project.id);
   await a.waitForFunction(() => Object.values(studio.state.assets).every((s) => s === 'ready') && studio.peaks.size === 1);
+  assert.equal(await a.locator('.home h1').textContent(), 'Mes projets');
+  await a.click('.card-cover');
+  await a.waitForSelector('.app:not(.at-home):not([inert])');
 });
 
 step('demande le nom une seule fois, à la première visite', async () => {
@@ -247,6 +253,7 @@ step('demande le nom une seule fois, à la première visite', async () => {
   await p.keyboard.press('Enter');
   await p.waitForSelector('.welcome', { state: 'detached' });
   assert.equal(await p.evaluate(() => studio.state.settings.author), 'Rosa Lune');
+  await p.click('.card-cover');
   await p.evaluate(() => studio.patch({ side: 'p2p' }));
   assert.equal(await p.locator('aside [aria-label="Votre nom"]').inputValue(), 'Rosa Lune');
   await p.reload(); await p.waitForSelector('.app');
@@ -290,6 +297,112 @@ step('affiche un commentaire hostile comme du texte', async () => {
   await a.waitForSelector('aside .text');
   assert.equal(await a.locator('aside .text img, aside .text b').count(), 0);
   assert.equal(await a.evaluate(() => window.pirate), undefined);
+});
+
+});
+
+group('projets', (step, open) => {
+let a;
+const cards = () => a.locator('.card h2').allTextContents();
+/** Image de couleur unie, plus large que haute, avec deux bords d'une autre couleur : le recadrage doit les couper. */
+const picture = async () => Buffer.from(await a.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 1600; c.height = 800;
+  const g = c.getContext('2d'); g.fillStyle = '#0000ff'; g.fillRect(0, 0, 1600, 800); g.fillStyle = '#ff0000'; g.fillRect(400, 0, 800, 800);
+  return c.toDataURL('image/png').split(',')[1];
+}), 'base64');
+const pixel = (at) => a.evaluate(async (x) => {
+  const i = document.querySelector('.card-cover img'); await i.decode();
+  const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+  const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+  return [i.naturalWidth, i.naturalHeight, ...g.getImageData(Math.floor(x * (i.naturalWidth - 1)), 10, 1, 1).data.slice(0, 3)];
+}, at);
+
+step('arrive sur Mes projets, puis crée et retrouve un projet', async () => {
+  a = await open();
+  await a.reload(); await a.waitForSelector('.card');
+  assert.deepEqual(await cards(), ['Quai numéro trois']);
+  assert.ok(await a.locator('.card-cover rect').count() > 4);
+  assert.equal(await a.locator('.arrange').count(), 0);
+  // Les raccourcis du studio dorment ici.
+  await a.keyboard.press('r'); await a.keyboard.press('l');
+  assert.equal(await a.evaluate(() => studio.state.recording || !studio.project.loop.enabled), false);
+  await a.click('button:has-text("Nouveau projet")');
+  await a.waitForSelector('.arrange');
+  await a.evaluate(() => studio.edit((p) => ({ ...p, name: 'Second' })));
+  await a.click('.brand');
+  await a.waitForFunction(() => document.querySelectorAll('.card').length === 2);
+  assert.deepEqual(await cards(), ['Second', 'Quai numéro trois']);
+});
+
+step('ouvrir un projet ne change pas sa date', async () => {
+  const dates = () => a.evaluate(async () => Object.fromEntries((await studio.listProjects()).map((p) => [p.name, p.updatedAt])));
+  const before = await dates();
+  await a.click('[aria-label="Ouvrir Quai numéro trois"]');
+  await a.waitForSelector('.arrange');
+  await a.waitForFunction(() => studio.state.saved === 'saved');
+  await a.click('.brand'); await a.waitForSelector('.card');
+  assert.deepEqual(await dates(), before);
+});
+
+step('met une image : carrée, légère, gardée après rechargement et dans l\'archive', async () => {
+  const image = { name: 'pochette.png', mimeType: 'image/png', buffer: await picture() };
+  // « Second » n'est pas le projet ouvert, « Quai » l'est : les deux chemins sont essayés.
+  for (const name of ['Second', 'Quai numéro trois']) {
+    const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.click(`[aria-label="Ajouter l'image de ${name}"]`)]);
+    await chooser.setFiles(image);
+    await a.waitForSelector(`[aria-label="Ouvrir ${name}"] img`);
+  }
+  await a.reload(); await a.waitForSelector('.card-cover img');
+  assert.equal(await a.locator('.card-cover img').count(), 2);
+  for (const x of [0, 1]) { const [w, h, r, , b] = await pixel(x); assert.deepEqual([w, h], [640, 640]); assert.ok(r > 240 && b < 20, `${r} ${b}`); }
+  assert.ok(await a.evaluate(() => studio.state.ws.project.cover.length < 150000));
+  const [d] = await Promise.all([a.waitForEvent('download'), a.evaluate(() => studio.exportArchive())]);
+  const chunks = [];
+  for await (const c of await d.createReadStream()) chunks.push(c);
+  assert.ok(await a.evaluate(async (b64) => {
+    const { cover, id } = studio.state.ws.project;
+    await studio.setCover(id, null);
+    await studio.importArchive(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'x.zip'));
+    const back = studio.state.ws.project.id === id && studio.state.ws.project.cover === cover;
+    await studio.goHome();
+    return back;
+  }, Buffer.concat(chunks).toString('base64')));
+  await a.waitForFunction(() => document.querySelectorAll('.card-cover img').length === 2);
+  await a.mouse.move(5, 5); await a.screenshot({ path: join(out, '24-projets.png') });
+});
+
+step('refuse un fichier qui n\'est pas une image, sans perdre l\'ancienne', async () => {
+  const [chooser] = await Promise.all([a.waitForEvent('filechooser'), a.click('[aria-label="Changer l\'image de Second"]')]);
+  await chooser.setFiles({ name: 'faux.png', mimeType: 'image/png', buffer: Buffer.from('<svg onload=alert(1)>') });
+  await a.waitForSelector('.toast.error');
+  assert.equal(await a.locator('.card-cover img').count(), 2);
+  await a.click('.toast button');
+});
+
+step('retire une image, efface les projets, même celui qui est ouvert', async () => {
+  await a.click('[aria-label="Autres actions pour Second"]');
+  await a.click('.menu button:has-text("Retirer l\'image")');
+  await a.waitForFunction(() => document.querySelectorAll('.card-cover img').length === 1);
+  for (const [name, left] of [['Quai numéro trois', 1], ['Second', 0]]) {
+    await a.click(`[aria-label="Autres actions pour ${name}"]`);
+    await a.click('.menu button:has-text("Effacer")');
+    await a.click('dialog .destroy');
+    await a.waitForFunction((n) => document.querySelectorAll('.card').length === n, left);
+  }
+  await a.waitForSelector('.home-empty');
+  // Ni le projet effacé ni l'exemple ne reviennent.
+  await a.waitForTimeout(1000);
+  await a.reload(); await a.waitForSelector('.home-empty');
+  await a.click('button:has-text("Nouveau projet")'); await a.waitForSelector('.arrange');
+});
+
+step('tient sur un téléphone', async () => {
+  const b = await open({ width: 390, height: 844, touch: true });
+  await b.tap('[aria-label="Mes projets"]'); await b.waitForSelector('.card');
+  await b.waitForTimeout(200);
+  await b.screenshot({ path: join(out, '25-telephone-projets.png') });
+  assert.ok(await b.evaluate(() => document.querySelector('.home').scrollWidth <= innerWidth));
+  await b.context().close();
 });
 
 });
@@ -403,6 +516,29 @@ step('ouvre le menu des notes dans le piano roll', async () => {
 
 group('instruments', (step, open) => {
 let a;
+step('écrit des paroles, gardées après rechargement, et centre les boutons d\'ajout', async () => {
+  const p = await open();
+  const gaps = await p.evaluate(() => {
+    const box = document.querySelector('.headers').getBoundingClientRect(), b = [...document.querySelectorAll('.add-track button')].map((x) => x.getBoundingClientRect());
+    return [Math.min(...b.map((r) => r.left)) - box.left, box.right - Math.max(...b.map((r) => r.right)), b[3].left - box.left, box.right - b[3].right];
+  });
+  assert.ok(Math.abs(gaps[0] - gaps[1]) <= 1.5 && Math.abs(gaps[2] - gaps[3]) <= 1.5, gaps.join());
+  await p.click('.topbar [aria-label="Paroles et notes"]');
+  await p.click('.lyrics');
+  await p.keyboard.type('Sur le quai, \nr s l');
+  assert.deepEqual(await p.evaluate(() => [studio.project.lyrics, studio.state.recording, studio.state.playing]), ['Sur le quai, \nr s l', false, false]);
+  // Un texte venu d'ailleurs, ajouté au début, ne déplace pas le curseur.
+  await p.evaluate(() => studio.edit((q) => ({ ...q, lyrics: `Titre\n${q.lyrics}` })));
+  await p.waitForFunction(() => document.querySelector('.lyrics').value.startsWith('Titre'));
+  await p.keyboard.type('!');
+  assert.equal(await p.locator('.lyrics').inputValue(), 'Titre\nSur le quai, \nr s l!');
+  await p.screenshot({ path: join(out, '26-paroles.png') });
+  await p.waitForFunction(() => studio.state.saved === 'saved');
+  await p.reload(); await p.click('.card-cover');
+  await p.click('.topbar [aria-label="Paroles et notes"]');
+  assert.equal(await p.locator('.lyrics').inputValue(), 'Titre\nSur le quai, \nr s l!');
+  await p.context().close();
+});
 const track = (name) => a.evaluate((n) => studio.project.tracks.find((t) => t.name === n), name);
 const level = async (ms = 250) => a.evaluate(async (ms) => { let m = 0; const end = performance.now() + ms; while (performance.now() < end) { m = Math.max(m, studio.engine.level('master')); await new Promise((r) => setTimeout(r, 15)); } return m; }, ms);
 /** À lancer avant le geste : une corde s'éteint en un tiers de seconde, et une mesure lancée après pourrait la manquer. */
@@ -640,6 +776,8 @@ step('ajoute une piste, joue l\'instrument, et tient debout comme couché', asyn
   assert.deepEqual(await a.evaluate(() => { const t = studio.project.tracks.find((x) => x.id === studio.state.track); return [t.name, t.instrument.type, studio.state.side]; }), ['Guitare acoustique', 'pluck', null]);
   await a.evaluate(() => studio.togglePlayPanel()); await wait(250);
   await a.screenshot({ path: join(out, '18-telephone-guitare.png') });
+  await a.tap('.views [aria-label="Paroles et commentaires"]'); await wait(200);
+  await a.screenshot({ path: join(out, '27-telephone-paroles.png') });
   await a.tap('.views [aria-label="Mixage"]'); await wait(200);
   await a.screenshot({ path: join(out, '19-telephone-mixage.png') });
   await a.tap('.views [aria-label="Réglages du morceau"]'); await wait(300);
@@ -769,6 +907,11 @@ step('synchronise les modifications dans tous les sens, curseurs et noms compris
   assert.equal(await volume(c, names[0]), -17);
   const gap = await a.evaluate(() => { const m = document.querySelector('.members'); return m.querySelectorAll('.dot').length; });
   assert.equal(gap, 3);
+});
+
+step('partage l\'image et les paroles dans le salon', async () => {
+  await a.evaluate(() => studio.edit((p) => ({ ...p, lyrics: 'Refrain ', cover: 'data:image/jpeg;base64,/9j/AAAA' })));
+  for (const p of [b, c]) await p.waitForFunction(() => studio.project.lyrics === 'Refrain ' && studio.project.cover, null, { timeout: 8000 });
 });
 
 step('fait suivre un son importé à tous les membres', async () => {
