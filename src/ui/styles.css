@@ -104,10 +104,10 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .header .meter { grid-column: 1 / -1; margin-top: 2px; }
 .rec-label { position: absolute; right: 8px; top: 48px; color: var(--danger); font-size: 11px; }
 .lane-head { padding: 14px 8px 0 16px; }
-.add-track { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 8px 10px 16px; }
-.add-track button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 8px; font-size: 12px; }
-.add-track .track-icon { width: 16px; height: 16px; }
-.add-track .wide { flex: 1 1 100%; }
+.add-track { display: grid; grid-template-columns: repeat(3, auto); gap: 4px; padding: 10px 8px 10px 16px; }
+.add-track button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 5px; font-size: 12px; white-space: nowrap; }
+.add-track .track-icon { width: 14px; height: 14px; }
+.add-track .wide { grid-column: 1 / -1; }
 .drop-row, .drop-line, .drop-label { position: absolute; pointer-events: none; }
 .drop-row { left: 0; right: 0; background: rgb(255 255 255 / .16); }
 .drop-line { width: 2px; background: var(--text); }
@@ -268,7 +268,7 @@ dialog .list { margin-top: 14px; }
   .header-main { grid-template-columns: 18px minmax(0, 1fr); padding-top: 4px; gap: 2px 6px; }
   .header .track-icon { grid-row: 1; width: 18px; height: 18px; }
   .header-buttons { grid-column: 1 / -1; }
-  .add-track { flex-direction: column; }
+  .add-track { grid-template-columns: minmax(0, 1fr); }
   .bottom-head .meta { display: none; }
   .bottom-head h2 { flex: 1; }
   .play .bottom-head { flex-wrap: wrap; }
