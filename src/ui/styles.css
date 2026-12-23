@@ -455,9 +455,9 @@ dialog .list { margin-top: 14px; }
 .phone .header { cursor: pointer; }
 .phone .header-main { height: 78px; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 8px; padding: 6px 6px 0 14px; }
 .phone .volume output { display: none; }
-.phone .volume input[type=range] { height: 18px; }
-.phone .volume input[type=range]::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5px; }
-.phone .volume input[type=range]::-moz-range-thumb { width: 14px; height: 14px; }
+.phone .header .volume input[type=range] { height: 18px; }
+.phone .header .volume input[type=range]::-webkit-slider-thumb { width: 14px; height: 14px; margin-top: -5px; }
+.phone .header .volume input[type=range]::-moz-range-thumb { width: 14px; height: 14px; }
 .phone .header .track-icon { grid-row: 1 / 3; width: 24px; height: 24px; }
 .phone .header-buttons { grid-column: 2; gap: 4px; }
 .phone .header .name { min-height: 24px; font-size: 13px; }
